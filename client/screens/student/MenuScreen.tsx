@@ -1,11 +1,21 @@
 import React, { useState, useRef, useEffect } from "react";
-import { StyleSheet, View, ScrollView, Pressable, Modal, TextInput, Alert, FlatList, Image, Animated as RNAnimated } from "react-native";
+import { StyleSheet, View, ScrollView, Pressable, Modal, TextInput, Alert, FlatList, Image, Platform } from "react-native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useNavigation } from "@react-navigation/native";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
-import Animated, { FadeInDown, FadeInRight, useSharedValue, withRepeat, withTiming, useAnimatedStyle, Easing } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  FadeInRight,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  useAnimatedStyle,
+  Easing,
+  withSequence,
+  interpolateColor
+} from 'react-native-reanimated';
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -61,46 +71,52 @@ const PulsingIcon = ({ children, style }: { children: React.ReactNode, style: an
   return <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>;
 };
 
-// Blinking Dot Component
-const BlinkingDot = ({
-  color,
-  duration = 1000,
-  minOpacity = 0.3,
-  maxOpacity = 1.0
-}: {
-  color: string,
-  duration?: number,
-  minOpacity?: number,
-  maxOpacity?: number
-}) => {
-  const opacity = useRef(new RNAnimated.Value(minOpacity)).current;
+const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+  const opacity = useSharedValue(0.4);
 
-  // React to prop changes by restarting the animation
   useEffect(() => {
-    // Reset to initial value first to avoid jumps
-    opacity.setValue(minOpacity);
-
-    const animation = RNAnimated.loop(
-      RNAnimated.sequence([
-        RNAnimated.timing(opacity, {
-          toValue: maxOpacity,
-          duration: duration / 2,
-          useNativeDriver: false
-        }),
-        RNAnimated.timing(opacity, {
-          toValue: minOpacity,
-          duration: duration / 2,
-          useNativeDriver: false
-        }),
-      ])
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1000 }),
+        withTiming(0.4, { duration: 1000 })
+      ),
+      -1,
+      true
     );
+  }, []);
 
-    animation.start();
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+  }));
 
-    return () => animation.stop();
-  }, [duration, minOpacity, maxOpacity]);
-
-  return <RNAnimated.View style={[styles.dot, { backgroundColor: color, opacity }]} />;
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <Animated.View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: color,
+            ...Platform.select({
+              web: {
+                boxShadow: `0 0 ${size / 2}px ${color}`,
+              },
+              default: {
+                shadowColor: color,
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: 0.8,
+                shadowRadius: 6,
+                elevation: 4,
+              },
+            }),
+          },
+          animatedStyle,
+        ]}
+      />
+    </View>
+  );
 };
 
 export default function MenuScreen() {
@@ -280,51 +296,64 @@ export default function MenuScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Status Dashboard */}
+        {/* Unified Status Hub */}
+        <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary }]}>
+          <View style={styles.hubLeft}>
+            <View style={styles.hubDateWrap}>
+              <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+              <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+            </View>
+          </View>
+          <View style={styles.hubDivider} />
+          <View style={styles.hubRight}>
+            <View style={styles.hubStatusRow}>
+              <BlinkingGlow color={Colors.status.success} size={10} />
+              <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+                SYSTEM ONLINE
+              </ThemedText>
+            </View>
+            <ThemedText type="caption" secondary>Mess Management v2.4.0</ThemedText>
+          </View>
+        </Animated.View>
+
+        {/* Meal Status Icons Dashboard */}
         <Animated.View entering={FadeInDown.delay(100).springify()} style={[styles.statusDashboard, { backgroundColor: theme.backgroundDefault }]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: Spacing.md }}>
-            <ThemedText type="h3">Mess Status</ThemedText>
-            <ThemedText type="caption" secondary>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</ThemedText>
+            <ThemedText type="h3" style={{ fontSize: 16 }}>Live Kitchen Status</ThemedText>
           </View>
           <View style={styles.statusRow}>
             {/* Breakfast Status */}
-            <View style={[styles.statusBox, { backgroundColor: Colors.status.success + '10', borderColor: Colors.status.success + '20' }]}>
+            <View style={[styles.statusBox, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
               <View style={styles.statusHeader}>
-                <BlinkingDot
-                  color={Colors.status.success}
-                  duration={breakfastState.duration}
-                  minOpacity={breakfastState.minOpacity}
-                  maxOpacity={breakfastState.maxOpacity}
+                <BlinkingGlow
+                  color={breakfastState.label === 'Serving' ? Colors.status.success : Colors.status.warning}
+                  size={8}
                 />
-                <ThemedText type="caption" style={{ color: Colors.status.success, fontWeight: '700' }}>{breakfastState.label}</ThemedText>
+                <ThemedText type="caption" style={{ color: breakfastState.label === 'Serving' ? Colors.status.success : Colors.status.warning, fontWeight: '700' }}>{breakfastState.label}</ThemedText>
               </View>
               <ThemedText type="bodySmall" style={{ fontWeight: '600' }}>Breakfast</ThemedText>
             </View>
 
             {/* Lunch Status */}
-            <View style={[styles.statusBox, { backgroundColor: Colors.status.warning + '10', borderColor: Colors.status.warning + '20' }]}>
+            <View style={[styles.statusBox, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
               <View style={styles.statusHeader}>
-                <BlinkingDot
-                  color={Colors.status.warning}
-                  duration={lunchState.duration}
-                  minOpacity={lunchState.minOpacity}
-                  maxOpacity={lunchState.maxOpacity}
+                <BlinkingGlow
+                  color={lunchState.label === 'Serving' ? Colors.status.success : Colors.status.warning}
+                  size={8}
                 />
-                <ThemedText type="caption" style={{ color: Colors.status.warning, fontWeight: '700' }}>{lunchState.label}</ThemedText>
+                <ThemedText type="caption" style={{ color: lunchState.label === 'Serving' ? Colors.status.success : Colors.status.warning, fontWeight: '700' }}>{lunchState.label}</ThemedText>
               </View>
               <ThemedText type="bodySmall" style={{ fontWeight: '600' }}>Lunch</ThemedText>
             </View>
 
             {/* Dinner Status */}
-            <View style={[styles.statusBox, { backgroundColor: Colors.status.error + '10', borderColor: Colors.status.error + '20' }]}>
+            <View style={[styles.statusBox, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
               <View style={styles.statusHeader}>
-                <BlinkingDot
-                  color={Colors.status.error}
-                  duration={dinnerState.duration}
-                  minOpacity={dinnerState.minOpacity}
-                  maxOpacity={dinnerState.maxOpacity}
+                <BlinkingGlow
+                  color={dinnerState.label === 'Serving' ? Colors.status.success : Colors.status.warning}
+                  size={8}
                 />
-                <ThemedText type="caption" style={{ color: Colors.status.error, fontWeight: '700' }}>{dinnerState.label}</ThemedText>
+                <ThemedText type="caption" style={{ color: dinnerState.label === 'Serving' ? Colors.status.success : Colors.status.warning, fontWeight: '700' }}>{dinnerState.label}</ThemedText>
               </View>
               <ThemedText type="bodySmall" style={{ fontWeight: '600' }}>Dinner</ThemedText>
             </View>
@@ -419,7 +448,7 @@ export default function MenuScreen() {
 
                 {currentMenu.isSpecial ? (
                   <View style={styles.specialBadge}>
-                    <BlinkingDot color="#fff" duration={600} />
+                    <BlinkingGlow color="#fff" size={8} />
                     <ThemedText type="caption" style={styles.specialText}>SPECIAL</ThemedText>
                   </View>
                 ) : null}
@@ -464,16 +493,23 @@ export default function MenuScreen() {
         <Animated.View entering={FadeInDown.delay(200).springify()} style={{ marginTop: Spacing.xl }}>
           <Pressable
             style={[
-              styles.pollCard, 
-              { 
+              styles.pollCard,
+              {
                 backgroundColor: theme.backgroundDefault,
                 borderWidth: 2,
                 borderColor: Colors.primary.main,
-                shadowColor: Colors.primary.main,
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.2,
-                shadowRadius: 8,
-                elevation: 8,
+                ...Platform.select({
+                  web: {
+                    boxShadow: "0px 4px 8px rgba(37, 99, 235, 0.2)",
+                  },
+                  default: {
+                    shadowColor: Colors.primary.main,
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.2,
+                    shadowRadius: 8,
+                    elevation: 8,
+                  },
+                }),
               }
             ]}
             onPress={() => navigation.navigate("FoodPoll")}
@@ -758,4 +794,23 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.md,
     textAlignVertical: "top",
   },
+  // Status Hub Styles (Unified)
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginBottom: Spacing.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

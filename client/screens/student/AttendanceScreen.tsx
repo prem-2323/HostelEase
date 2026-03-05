@@ -7,6 +7,17 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Location from "expo-location";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeInRight,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+  useAnimatedStyle,
+  interpolateColor
+} from "react-native-reanimated";
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -141,6 +152,76 @@ export default function AttendanceScreen() {
     refetchOnWindowFocus: true,
   });
   const todayAttendance = todayAttendanceData as any;
+  const scanPos = useSharedValue(0);
+
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (isCameraOpen) {
+      scanPos.value = withRepeat(
+        withSequence(withTiming(260, { duration: 2000 }), withTiming(0, { duration: 2000 })),
+        -1,
+        true
+      );
+    }
+  }, [isCameraOpen]);
+
+  const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+    const opacity = useSharedValue(0.4);
+
+    useEffect(() => {
+      opacity.value = withRepeat(
+        withSequence(
+          withTiming(1, { duration: 1000 }),
+          withTiming(0.4, { duration: 1000 })
+        ),
+        -1,
+        true
+      );
+    }, []);
+
+    const animatedStyle = useAnimatedStyle(() => ({
+      opacity: opacity.value,
+      transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+    }));
+
+    return (
+      <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+        <Animated.View
+          style={[
+            {
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              backgroundColor: color,
+              ...Platform.select({
+                web: {
+                  boxShadow: `0 0 ${size / 2}px ${color}`,
+                },
+                default: {
+                  shadowColor: color,
+                  shadowOffset: { width: 0, height: 0 },
+                  shadowOpacity: 0.8,
+                  shadowRadius: 6,
+                  elevation: 4,
+                },
+              }),
+            },
+            animatedStyle,
+          ]}
+        />
+      </View>
+    );
+  };
+
+  const animatedScanStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: scanPos.value }],
+  }));
 
   const { data: stats, refetch: refetchAttendanceStats } = useQuery({
     queryKey: ["attendance/stats", user?.id || (user as any)?._id],
@@ -411,7 +492,7 @@ export default function AttendanceScreen() {
   );
 
   const markAttendanceMutation = useMutation({
-    mutationFn: async (data: { photo: string; location: Location.LocationObject }) => {
+    mutationFn: async (data: { photo: string; location: { coords: { latitude: number | string; longitude: number | string } } }) => {
       const userId = user?.id || (user as any)?._id;
       if (!userId) throw new Error("User ID not found");
 
@@ -514,9 +595,16 @@ export default function AttendanceScreen() {
       }
 
       console.log(`📍 selectedHostel changed to: "${selectedHostel}", triggering check...`);
-      const status = await checkLocation();
-      if (isActive && status) {
-        setLocationStatus(status);
+      try {
+        const status = await checkLocation();
+        if (isActive && status) {
+          setLocationStatus(status);
+        }
+      } catch (err: any) {
+        // Capture and log full error stack to help diagnose runtime "dismiss" issues
+        console.error("checkLocation threw an error:", err instanceof Error ? err.message : err, err?.stack || err);
+        // Surface a generic user-friendly message but keep app running
+        setLocationStatus({ valid: false, message: "Location check failed. See console for details." });
       }
     })();
 
@@ -556,9 +644,20 @@ export default function AttendanceScreen() {
         return { valid: false, message: "Location permission denied" };
       }
 
-      const location = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
+      let location;
+      if (Platform.OS === 'web') {
+        const webPos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          if (!navigator.geolocation) reject(new Error("Geolocation not supported"));
+          navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 5000 });
+        });
+        location = {
+          coords: { latitude: webPos.coords.latitude, longitude: webPos.coords.longitude }
+        };
+      } else {
+        location = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        });
+      }
 
       const hostelBoundary = HOSTEL_LOCATIONS[selectedHostel];
       let isInside = false;
@@ -636,18 +735,36 @@ export default function AttendanceScreen() {
       console.log(`✓ Photo captured in ${captureTime}ms (${(photo.base64.length / 1024).toFixed(1)}KB)`);
       setProcessingStatus("🔍 Verifying face...");
 
-      let location;
+      setProcessingStatus("🔍 Verifying location...");
+      let location: { coords: { latitude: number; longitude: number }; timestamp: number };
+
       try {
-        location = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
+        if (Platform.OS === 'web') {
+          const webPos = await new Promise<GeolocationPosition>((resolve, reject) => {
+            if (!navigator.geolocation) reject(new Error("Geolocation not supported"));
+            navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000 });
+          });
+          location = {
+            coords: { latitude: webPos.coords.latitude, longitude: webPos.coords.longitude },
+            timestamp: webPos.timestamp,
+          };
+        } else {
+          // Mobile positioning
+          let pos = await Location.getLastKnownPositionAsync({});
+          if (!pos || (Date.now() - pos.timestamp > 120000)) {
+            pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+          }
+          location = {
+            coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude },
+            timestamp: pos.timestamp,
+          };
+        }
       } catch (locationError) {
-        console.log("Location fetch failed:", locationError);
-        // For web or if location fails, use dummy location
-        location = {
-          coords: { latitude: "web", longitude: "web" },
-          timestamp: Date.now(),
-        } as any;
+        console.warn("Location fetch failing, using fallback:", locationError);
+        // If everything fails and we are on web, we might still want to try to send something, 
+        // but the server expects numbers. We'll use the provided center of the hostel as a last resort 
+        // if development mode, but for production it should fail.
+        throw new Error("Could not verify your location. Please ensure GPS is enabled.");
       }
 
       console.log("🔄 Sending to server for face verification...");
@@ -716,14 +833,14 @@ export default function AttendanceScreen() {
               <View style={[styles.scannerCorner, styles.topRight]} />
               <View style={[styles.scannerCorner, styles.bottomLeft]} />
               <View style={[styles.scannerCorner, styles.bottomRight]} />
-              {isProcessing && <View style={styles.scanLine} />}
+              <Animated.View style={[styles.scanLine, { backgroundColor: Colors.primary.main }, animatedScanStyle]} />
             </View>
           </View>
 
           <View style={styles.cameraBottomContainer}>
             <View style={styles.locationDetailPanel}>
               <View style={styles.locationStatusBadge}>
-                <View style={[styles.statusDot, { backgroundColor: locationStatus?.valid ? '#4ADE80' : '#F87171' }]} />
+                <BlinkingGlow color={locationStatus?.valid ? '#4ADE80' : '#F87171'} size={10} />
                 <ThemedText style={styles.locationBadgeText}>
                   {locationStatus?.valid ? "Within Range" : "Out of Range"}
                 </ThemedText>
@@ -788,6 +905,25 @@ export default function AttendanceScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingTop: headerHeight + Spacing.lg, paddingBottom: tabBarHeight + Spacing.xl }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary.main} />}
       >
+        {/* Unified Status Hub */}
+        <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary }]}>
+          <View style={styles.hubLeft}>
+            <View style={styles.hubDateWrap}>
+              <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+              <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+            </View>
+          </View>
+          <View style={styles.hubDivider} />
+          <View style={styles.hubRight}>
+            <View style={styles.hubStatusRow}>
+              <BlinkingGlow color={Colors.status.success} size={10} />
+              <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+                SYSTEM ONLINE
+              </ThemedText>
+            </View>
+            <ThemedText type="caption" secondary>Attendance Portal v2.4.0</ThemedText>
+          </View>
+        </Animated.View>
         {!!calculatedStats.activeLeaveSession && (
           <View style={[styles.leaveBanner, { backgroundColor: 'rgba(16, 185, 129, 0.1)', borderColor: 'rgba(16, 185, 129, 0.3)' }]}>
             <View style={[styles.leaveBannerIcon, { backgroundColor: 'rgba(16, 185, 129, 0.2)' }]}>
@@ -827,7 +963,6 @@ export default function AttendanceScreen() {
                       (new Date().getHours() > 11 || (new Date().getHours() === 11 && new Date().getMinutes() >= 30) ? Colors.status.error : Colors.status.warning)}
                   />
                 )}
-                {/* Small indicator overlay */}
                 <View style={[styles.statusIndicatorOverlay, {
                   backgroundColor: todayAttendance?.morningMarked ? Colors.status.success :
                     (new Date().getHours() > 11 || (new Date().getHours() === 11 && new Date().getMinutes() >= 30) ? Colors.status.error : Colors.status.warning)
@@ -865,7 +1000,6 @@ export default function AttendanceScreen() {
                       (new Date().getHours() > 16 || (new Date().getHours() === 16 && new Date().getMinutes() >= 30) ? Colors.status.error : Colors.status.warning)}
                   />
                 )}
-                {/* Small indicator overlay */}
                 <View style={[styles.statusIndicatorOverlay, {
                   backgroundColor: todayAttendance?.afternoonMarked ? Colors.status.success :
                     (new Date().getHours() > 16 || (new Date().getHours() === 16 && new Date().getMinutes() >= 30) ? Colors.status.error : Colors.status.warning)
@@ -887,7 +1021,6 @@ export default function AttendanceScreen() {
             </View>
           </View>
 
-          {/* Location & Action Section */}
           <View style={{ marginTop: 16 }}>
             <Pressable
               style={[styles.hostelSelector, { backgroundColor: 'rgba(255, 255, 255, 0.05)', borderColor: 'rgba(255, 255, 255, 0.1)' }]}
@@ -949,7 +1082,6 @@ export default function AttendanceScreen() {
                       </ThemedText>
                     </View>
 
-                    {/* Test Mode Delete Button */}
                     <Button
                       variant="outline"
                       onPress={handleDelete}
@@ -970,7 +1102,6 @@ export default function AttendanceScreen() {
             )}
           </View>
         </View>
-
 
         <View style={styles.sectionTitle}>
           <ThemedText type="h2">Monthly Statistics</ThemedText>
@@ -1036,7 +1167,6 @@ export default function AttendanceScreen() {
         <View style={[styles.calendarCard, { backgroundColor: theme.backgroundDefault }]}>
           {renderCalendar()}
         </View>
-
       </ScrollView>
 
       <Modal
@@ -1050,7 +1180,7 @@ export default function AttendanceScreen() {
           <View style={[styles.modalContent, { backgroundColor: theme.backgroundRoot }]}>
             <View style={styles.modalHeader}>
               <ThemedText type="h3">Select Hostel</ThemedText>
-              <Pressable 
+              <Pressable
                 ref={hostelCloseButtonRef}
                 onPress={() => setShowHostelPicker(false)}
                 accessibilityRole="button"
@@ -1092,7 +1222,7 @@ export default function AttendanceScreen() {
         </View>
       </Modal>
       <LoadingOverlay visible={isProcessing} message={processingStatus || "Verifying attendance..."} icon="check-circle" />
-    </ThemedView >
+    </ThemedView>
   );
 }
 
@@ -1535,5 +1665,25 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
     width: '100%',
   },
+
+  // Status Hub Styles (Unified)
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginBottom: Spacing.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });
 

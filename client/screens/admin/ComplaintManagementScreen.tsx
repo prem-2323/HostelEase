@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { StyleSheet, View, ScrollView, Pressable, Modal, TextInput, Alert, FlatList, Linking, RefreshControl } from "react-native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
@@ -6,7 +6,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect } from "@react-navigation/native";
 import { Feather } from "@expo/vector-icons";
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  useAnimatedStyle,
+  withSequence,
+  interpolateColor
+} from 'react-native-reanimated';
+import { Platform } from 'react-native';
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -33,6 +42,54 @@ const CATEGORY_COLORS: Record<ComplaintCategory, string> = {
 
 const STATUS_COLORS: Record<ComplaintStatus, string> = { submitted: Colors.status.info, in_progress: Colors.status.warning, resolved: Colors.status.success };
 
+const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+  const opacity = useSharedValue(0.4);
+
+  useEffect(() => {
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1000 }),
+        withTiming(0.4, { duration: 1000 })
+      ),
+      -1,
+      true
+    );
+  }, []);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+  }));
+
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <Animated.View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: color,
+            ...Platform.select({
+              web: {
+                boxShadow: `0 0 ${size / 2}px ${color}`,
+              },
+              default: {
+                shadowColor: color,
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: 0.8,
+                shadowRadius: 6,
+                elevation: 4,
+              },
+            }),
+          },
+          animatedStyle,
+        ]}
+      />
+    </View>
+  );
+};
+
 export default function ComplaintManagementScreen() {
   const headerHeight = useHeaderHeight();
   const tabBarHeight = useBottomTabBarHeight();
@@ -45,6 +102,13 @@ export default function ComplaintManagementScreen() {
   const [showModal, setShowModal] = useState(false);
   const [newStatus, setNewStatus] = useState<ComplaintStatus>("submitted");
   const [adminRemarks, setAdminRemarks] = useState("");
+
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const { data: complaints, isLoading, refetch } = useQuery({
     queryKey: ['/complaints'],
@@ -101,7 +165,28 @@ export default function ComplaintManagementScreen() {
   return (
     <ThemedView style={styles.container}>
       <FloatingBackground primaryColor={Colors.secondary.main} secondaryColor={Colors.primary.main} />
-      <Animated.View entering={FadeInDown.delay(100)} style={[styles.filterContainer, { paddingTop: headerHeight + Spacing.lg }]}>
+
+      {/* Modern Status Hub Widget */}
+      <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary, marginTop: headerHeight + Spacing.lg }]}>
+        <View style={styles.hubLeft}>
+          <View style={styles.hubDateWrap}>
+            <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+            <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+          </View>
+        </View>
+        <View style={styles.hubDivider} />
+        <View style={styles.hubRight}>
+          <View style={styles.hubStatusRow}>
+            <BlinkingGlow color={Colors.status.success} size={10} />
+            <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+              SYSTEM ONLINE
+            </ThemedText>
+          </View>
+          <ThemedText type="caption" secondary>Admin Support Panel</ThemedText>
+        </View>
+      </Animated.View>
+
+      <Animated.View entering={FadeInDown.delay(100)} style={styles.filterContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
           {statuses.map((status) => (
             <Pressable key={status} style={[styles.filterChip, { backgroundColor: selectedStatus === status ? Colors.primary.main : theme.backgroundDefault, borderColor: selectedStatus === status ? Colors.primary.main : theme.border }]} onPress={() => setSelectedStatus(status)}>
@@ -331,4 +416,24 @@ const styles = StyleSheet.create({
   resolutionContainer: { borderRadius: BorderRadius.lg, overflow: 'hidden', borderWidth: 1, borderColor: Colors.status.success + '30' },
   resolutionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: Spacing.md },
   resolutionBody: { padding: Spacing.lg },
+  // Status Hub Styles
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginHorizontal: Spacing.lg,
+    marginBottom: Spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

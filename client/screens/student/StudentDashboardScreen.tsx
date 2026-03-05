@@ -16,7 +16,9 @@ import Animated, {
   withTiming,
   useAnimatedStyle,
   Easing,
-  withDelay
+  withDelay,
+  withSequence,
+  interpolateColor
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FloatingBackground } from "@/components/FloatingBackground";
@@ -26,7 +28,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/hooks/useTheme";
-import { getQueryFn } from "@/lib/query-client";
+import { apiRequest, getQueryFn } from "@/lib/query-client";
 import { Colors, Spacing, BorderRadius, Shadows } from "@/constants/theme";
 import { StudentStackParamList } from "@/navigation/StudentTabNavigator";
 
@@ -157,6 +159,61 @@ export default function StudentDashboardScreen() {
 
   const isLoading = !attendanceData && !leaveRequests && !complaints && !announcements;
 
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+    const opacity = useSharedValue(0.4);
+
+    useEffect(() => {
+      opacity.value = withRepeat(
+        withSequence(
+          withTiming(1, { duration: 1000 }),
+          withTiming(0.4, { duration: 1000 })
+        ),
+        -1,
+        true
+      );
+    }, []);
+
+    const animatedStyle = useAnimatedStyle(() => ({
+      opacity: opacity.value,
+      transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+    }));
+
+    return (
+      <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+        <Animated.View
+          style={[
+            {
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              backgroundColor: color,
+              ...Platform.select({
+                web: {
+                  boxShadow: `0 0 ${size / 2}px ${color}`,
+                },
+                default: {
+                  shadowColor: color,
+                  shadowOffset: { width: 0, height: 0 },
+                  shadowOpacity: 0.8,
+                  shadowRadius: 6,
+                  elevation: 4,
+                },
+              }),
+            },
+            animatedStyle,
+          ]}
+        />
+      </View>
+    );
+  };
+
   const logoScale = useSharedValue(1);
 
   useEffect(() => {
@@ -210,22 +267,25 @@ export default function StudentDashboardScreen() {
     try {
       const lastSeenCount = await AsyncStorage.getItem(`@last_seen_announcements_${user?.id}`);
       const currentCount = (announcements as any[]).length;
-      if (!lastSeenCount || parseInt(lastSeenCount) < currentCount) {
-        setHasUnread(true);
-      } else {
-        setHasUnread(false);
+      const announcementUnread = !lastSeenCount || parseInt(lastSeenCount) < currentCount;
+
+      let gateUnread = false;
+      try {
+        const notificationResp = await apiRequest("GET", "/api/notifications/unread-count");
+        const notificationJson = await notificationResp.json();
+        gateUnread = Number(notificationJson?.unreadCount || 0) > 0;
+      } catch {
+        gateUnread = false;
       }
+
+      setHasUnread(announcementUnread || gateUnread);
     } catch (e) {
       console.error(e);
     }
   };
 
   const handleNotificationPress = async () => {
-    if (announcements) {
-      await AsyncStorage.setItem(`@last_seen_announcements_${user?.id}`, (announcements as any[]).length.toString());
-      setHasUnread(false);
-    }
-    navigation.navigate("Announcements");
+    navigation.navigate("StudentNotifications");
   };
 
   const getGreeting = () => {
@@ -269,6 +329,26 @@ export default function StudentDashboardScreen() {
               <Feather name="user" size={16} color={Colors.primary.main} />
               <ThemedText type="caption" style={{ color: Colors.primary.main, fontWeight: '600' }}>STUDENT</ThemedText>
             </Animated.View>
+          </View>
+        </Animated.View>
+
+        {/* Unified Status Hub */}
+        <Animated.View entering={FadeInDown.delay(110)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary }]}>
+          <View style={styles.hubLeft}>
+            <View style={styles.hubDateWrap}>
+              <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+              <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+            </View>
+          </View>
+          <View style={styles.hubDivider} />
+          <View style={styles.hubRight}>
+            <View style={styles.hubStatusRow}>
+              <BlinkingGlow color={Colors.status.success} size={10} />
+              <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+                SYSTEM ONLINE
+              </ThemedText>
+            </View>
+            <ThemedText type="caption" secondary>Hostel Terminal v2.4.0</ThemedText>
           </View>
         </Animated.View>
 
@@ -482,4 +562,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+
+  // Status Hub Styles (Unified)
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginBottom: Spacing.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubBlinkingDot: { width: 8, height: 8, borderRadius: 4 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

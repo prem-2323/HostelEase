@@ -5,7 +5,17 @@ import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
 
-import Animated, { FadeInDown, FadeInRight, useSharedValue, withRepeat, withTiming, useAnimatedStyle, Easing as ReanimatedEasing } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  FadeInRight,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  useAnimatedStyle,
+  Easing as ReanimatedEasing,
+  withSequence,
+  interpolateColor
+} from 'react-native-reanimated';
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
 import { Button } from "@/components/Button";
@@ -20,19 +30,52 @@ type FilterTab = "all" | "pending" | "approved" | "rejected";
 
 const STATUS_COLORS = { pending: Colors.status.warning, approved: Colors.status.success, rejected: Colors.status.error };
 
-const BlinkingDot = ({ color, duration = 1000 }: { color: string, duration?: number }) => {
-  const opacity = useRef(new RNAnimated.Value(0.3)).current;
+const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+  const opacity = useSharedValue(0.4);
 
   useEffect(() => {
-    RNAnimated.loop(
-      RNAnimated.sequence([
-        RNAnimated.timing(opacity, { toValue: 1, duration: duration, useNativeDriver: Platform.OS !== 'web' }),
-        RNAnimated.timing(opacity, { toValue: 0.3, duration: duration, useNativeDriver: Platform.OS !== 'web' }),
-      ])
-    ).start();
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1000 }),
+        withTiming(0.4, { duration: 1000 })
+      ),
+      -1,
+      true
+    );
   }, []);
 
-  return <RNAnimated.View style={[styles.dot, { backgroundColor: color, opacity }]} />;
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+  }));
+
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <Animated.View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: color,
+            ...Platform.select({
+              web: {
+                boxShadow: `0 0 ${size / 2}px ${color}`,
+              },
+              default: {
+                shadowColor: color,
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: 0.8,
+                shadowRadius: 6,
+                elevation: 4,
+              },
+            }),
+          },
+          animatedStyle,
+        ]}
+      />
+    </View>
+  );
 };
 
 const PulsingEmergencyCard = ({ children, style, onPress }: { children: React.ReactNode, style?: any, onPress?: () => void }) => {
@@ -67,6 +110,13 @@ export default function LeaveApprovalsScreen() {
   const [selectedRequest, setSelectedRequest] = useState<any>(null);
   const [showModal, setShowModal] = useState(false);
   const [adminRemarks, setAdminRemarks] = useState("");
+
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const { data: requests, isLoading } = useQuery({ queryKey: ['/leave-requests'], queryFn: getQueryFn({ on401: 'returnNull' }) });
 
@@ -114,19 +164,40 @@ export default function LeaveApprovalsScreen() {
   return (
     <ThemedView style={styles.container}>
       <FloatingBackground primaryColor={Colors.secondary.main} secondaryColor={Colors.primary.main} />
+
+      {/* Modern Status Hub Widget */}
+      <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary, marginTop: headerHeight + Spacing.lg }]}>
+        <View style={styles.hubLeft}>
+          <View style={styles.hubDateWrap}>
+            <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+            <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+          </View>
+        </View>
+        <View style={styles.hubDivider} />
+        <View style={styles.hubRight}>
+          <View style={styles.hubStatusRow}>
+            <BlinkingGlow color={Colors.status.success} size={10} />
+            <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+              SYSTEM ONLINE
+            </ThemedText>
+          </View>
+          <ThemedText type="caption" secondary>Hostel Leave Center</ThemedText>
+        </View>
+      </Animated.View>
+
       {/* Header Stats & Tabs */}
-      <View style={[styles.headerSection, { paddingTop: headerHeight, backgroundColor: theme.backgroundDefault }]}>
+      <View style={[styles.headerSection, { backgroundColor: theme.backgroundDefault }]}>
         <View style={styles.statsRow}>
           <View style={[styles.statBadge, { backgroundColor: Colors.status.warning + '15', borderColor: Colors.status.warning + '30' }]}>
-            <BlinkingDot color={Colors.status.warning} duration={800} />
+            <BlinkingGlow color={Colors.status.warning} size={8} />
             <ThemedText type="caption" style={{ color: Colors.status.warning, fontWeight: '700' }}>{summaryStats.pending} Pending</ThemedText>
           </View>
           <View style={[styles.statBadge, { backgroundColor: Colors.status.success + '15', borderColor: Colors.status.success + '30' }]}>
-            <BlinkingDot color={Colors.status.success} duration={1500} />
+            <BlinkingGlow color={Colors.status.success} size={8} />
             <ThemedText type="caption" style={{ color: Colors.status.success, fontWeight: '700' }}>{summaryStats.approved} Approved</ThemedText>
           </View>
           <View style={[styles.statBadge, { backgroundColor: Colors.status.error + '15', borderColor: Colors.status.error + '30' }]}>
-            <BlinkingDot color={Colors.status.error} duration={2000} />
+            <BlinkingGlow color={Colors.status.error} size={8} />
             <ThemedText type="caption" style={{ color: Colors.status.error, fontWeight: '700' }}>{summaryStats.rejected} Rejected</ThemedText>
           </View>
         </View>
@@ -201,7 +272,7 @@ export default function LeaveApprovalsScreen() {
                   <View style={styles.emergencyTag}>
                     <Feather name="alert-triangle" size={12} color={Colors.status.error} />
                     <ThemedText type="caption" style={{ color: Colors.status.error, fontWeight: 'bold' }}>Emergency</ThemedText>
-                    <BlinkingDot color={Colors.status.error} duration={400} />
+                    <BlinkingGlow color={Colors.status.error} size={6} />
                   </View>
                 )}
               </View>
@@ -395,5 +466,25 @@ const styles = StyleSheet.create({
   actionButtons: { flexDirection: "row", gap: Spacing.md },
   rejectButton: { flex: 1, borderWidth: 1 },
   approveButton: { flex: 1 },
-  statusBanner: { padding: Spacing.lg, borderRadius: BorderRadius.md, alignItems: 'center', justifyContent: 'center', marginTop: Spacing.md }
+  statusBanner: { padding: Spacing.lg, borderRadius: BorderRadius.md, alignItems: 'center', justifyContent: 'center', marginTop: Spacing.md },
+  // Status Hub Styles
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginHorizontal: Spacing.lg,
+    marginBottom: Spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

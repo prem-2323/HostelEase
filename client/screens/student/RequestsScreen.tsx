@@ -1,10 +1,19 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { StyleSheet, View, ScrollView, Pressable, Modal, TextInput, Alert, FlatList, Platform } from "react-native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
+import Animated, {
+  FadeInDown,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  useAnimatedStyle,
+  withSequence,
+  interpolateColor
+} from "react-native-reanimated";
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -101,6 +110,61 @@ export default function RequestsScreen() {
     });
   };
 
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+    const opacity = useSharedValue(0.4);
+
+    useEffect(() => {
+      opacity.value = withRepeat(
+        withSequence(
+          withTiming(1, { duration: 1000 }),
+          withTiming(0.4, { duration: 1000 })
+        ),
+        -1,
+        true
+      );
+    }, []);
+
+    const animatedStyle = useAnimatedStyle(() => ({
+      opacity: opacity.value,
+      transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+    }));
+
+    return (
+      <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+        <Animated.View
+          style={[
+            {
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              backgroundColor: color,
+              ...Platform.select({
+                web: {
+                  boxShadow: `0 0 ${size / 2}px ${color}`,
+                },
+                default: {
+                  shadowColor: color,
+                  shadowOffset: { width: 0, height: 0 },
+                  shadowOpacity: 0.8,
+                  shadowRadius: 6,
+                  elevation: 4,
+                },
+              }),
+            },
+            animatedStyle,
+          ]}
+        />
+      </View>
+    );
+  };
+
   const filteredRequests = React.useMemo(() => {
     const allRequests = requests as any[] || [];
     if (activeTab === "all") return allRequests;
@@ -118,138 +182,165 @@ export default function RequestsScreen() {
     <ThemedView style={styles.container}>
       <FloatingBackground primaryColor={Colors.primary.main} secondaryColor={Colors.secondary.main} />
 
-      <View style={[styles.headerSpacing, { paddingTop: headerHeight + Spacing.lg }]}>
-        {activeSession?.leaveWindowLabel &&
-          activeSession?.leaveWindowTo &&
-          new Date(activeSession.leaveWindowTo).setHours(23, 59, 59, 999) >= Date.now() ? (
-          <View style={[styles.activeSessionCard, { backgroundColor: theme.backgroundDefault }]}>
-            <View style={styles.activeSessionHeader}>
-              <View style={[styles.sessionIcon, { backgroundColor: Colors.primary.main + '20' }]}>
-                <Feather name="info" size={20} color={Colors.primary.main} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <ThemedText type="h3">{activeSession.leaveWindowLabel}</ThemedText>
-                <ThemedText type="bodySmall" secondary>Active Holiday for {user?.hostelBlock}</ThemedText>
-              </View>
-            </View>
-            <View style={styles.sessionDates}>
-              <View style={styles.dateInfo}>
-                <ThemedText type="caption" secondary>STARTS</ThemedText>
-                <ThemedText type="body">{formatDate(activeSession.leaveWindowFrom)}</ThemedText>
-              </View>
-              <Feather name="arrow-right" size={16} color={theme.textSecondary} />
-              <View style={styles.dateInfo}>
-                <ThemedText type="caption" secondary>ENDS</ThemedText>
-                <ThemedText type="body">{formatDate(activeSession.leaveWindowTo)}</ThemedText>
-              </View>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingTop: 30, paddingHorizontal: Spacing.lg }} // Adjusted padding for new hub position
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Unified Status Hub */}
+        <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary }]}>
+          <View style={styles.hubLeft}>
+            <View style={styles.hubDateWrap}>
+              <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+              <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
             </View>
           </View>
-        ) : null}
-
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
-          {tabs.map((tab) => (
-            <Pressable
-              key={tab}
-              style={[
-                styles.tab,
-                {
-                  backgroundColor: activeTab === tab ? Colors.primary.main : theme.backgroundDefault,
-                  borderColor: activeTab === tab ? Colors.primary.main : theme.border,
-                },
-              ]}
-              onPress={() => setActiveTab(tab)}
-            >
-              <ThemedText
-                type="bodySmall"
-                style={[styles.tabText, { color: activeTab === tab ? "#FFFFFF" : theme.text }]}
-              >
-                {tab.charAt(0).toUpperCase() + tab.slice(1)}
+          <View style={styles.hubDivider} />
+          <View style={styles.hubRight}>
+            <View style={styles.hubStatusRow}>
+              <BlinkingGlow color={Colors.status.success} size={10} />
+              <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+                SYSTEM ONLINE
               </ThemedText>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
+            </View>
+            <ThemedText type="caption" secondary>Secure Gateway v2.4.0</ThemedText>
+          </View>
+        </Animated.View>
 
-      <FlatList
-        data={filteredRequests}
-        keyExtractor={(item) => item._id}
-        removeClippedSubviews
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: tabBarHeight + 100 },
-        ]}
-        showsVerticalScrollIndicator={false}
-        refreshing={isLoading}
-        onRefresh={refetch}
-        ListHeaderComponent={() => (
-          activeSession?.leaveWindowLabel &&
+        <View style={[styles.headerSpacing, { paddingTop: headerHeight + Spacing.lg }]}>
+          {activeSession?.leaveWindowLabel &&
             activeSession?.leaveWindowTo &&
             new Date(activeSession.leaveWindowTo).setHours(23, 59, 59, 999) >= Date.now() ? (
-            <View style={[styles.leaveBanner, { backgroundColor: Colors.status.warning + '15', borderColor: Colors.status.warning + '40' }]}>
-              <View style={styles.leaveBannerIcon}>
-                <Feather name="info" size={20} color={Colors.status.warning} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <ThemedText type="bodySmall" style={{ fontWeight: '700', color: Colors.status.warning }}>
-                  Hostel Holiday: {activeSession.leaveWindowLabel}
-                </ThemedText>
-                <ThemedText type="caption" secondary>
-                  {new Date(activeSession.leaveWindowFrom).toLocaleDateString()} - {new Date(activeSession.leaveWindowTo).toLocaleDateString()}
-                </ThemedText>
-              </View>
-            </View>
-          ) : null
-        )}
-        ListEmptyComponent={() => (
-          <EmptyState title="No leave requests found" subtitle="Submit a new request to get started." icon="calendar" />
-        )}
-        renderItem={({ item }) => (
-          <View style={[styles.requestCard, { backgroundColor: theme.backgroundDefault }]}>
-            <View style={styles.requestHeader}>
-              <View style={styles.dateRange}>
-                <Feather name="calendar" size={18} color={Colors.primary.main} />
-                <ThemedText type="body" style={styles.dateText}>
-                  {formatDate(item.fromDate)} - {formatDate(item.toDate)}
-                </ThemedText>
-              </View>
-              <View style={[styles.statusBadge, { backgroundColor: STATUS_COLORS[item.status as keyof typeof STATUS_COLORS] }]}>
-                <ThemedText type="caption" style={styles.statusText}>
-                  {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
-                </ThemedText>
-              </View>
-            </View>
-            {item.isEmergency ? (
-              <View style={styles.emergencyBadge}>
-                <Feather name="alert-triangle" size={14} color={Colors.status.error} />
-                <ThemedText type="caption" style={{ color: Colors.status.error }}>Emergency</ThemedText>
-              </View>
-            ) : null}
-            <ThemedText type="bodySmall" secondary style={styles.reasonText}>
-              {item.reason}
-            </ThemedText>
-            {!!item.imageUrl && (
-              <View style={styles.imagePreviewContainer}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.xs }}>
-                  <Feather name="paperclip" size={14} color={Colors.primary.main} />
-                  <ThemedText type="caption" style={{ fontWeight: '600' }}>Attachment Included</ThemedText>
+            <View style={[styles.activeSessionCard, { backgroundColor: theme.backgroundDefault }]}>
+              <View style={styles.activeSessionHeader}>
+                <View style={[styles.sessionIcon, { backgroundColor: Colors.primary.main + '20' }]}>
+                  <Feather name="info" size={20} color={Colors.primary.main} />
                 </View>
-                <ThemedText type="caption" secondary numberOfLines={1}>
-                  {item.imageUrl}
-                </ThemedText>
-                <ThemedText type="caption" style={{ color: Colors.status.info, marginTop: 2 }}>
-                  ✓ Admin can view this link
-                </ThemedText>
+                <View style={{ flex: 1 }}>
+                  <ThemedText type="h3">{activeSession.leaveWindowLabel}</ThemedText>
+                  <ThemedText type="bodySmall" secondary>Active Holiday for {user?.hostelBlock}</ThemedText>
+                </View>
               </View>
-            )}
-            {item.adminRemarks ? (
-              <View style={[styles.remarksContainer, { backgroundColor: theme.backgroundSecondary }]}>
-                <ThemedText type="caption" secondary>Admin Remarks:</ThemedText>
-                <ThemedText type="bodySmall">{item.adminRemarks}</ThemedText>
+              <View style={styles.sessionDates}>
+                <View style={styles.dateInfo}>
+                  <ThemedText type="caption" secondary>STARTS</ThemedText>
+                  <ThemedText type="body">{formatDate(activeSession.leaveWindowFrom)}</ThemedText>
+                </View>
+                <Feather name="arrow-right" size={16} color={theme.textSecondary} />
+                <View style={styles.dateInfo}>
+                  <ThemedText type="caption" secondary>ENDS</ThemedText>
+                  <ThemedText type="body">{formatDate(activeSession.leaveWindowTo)}</ThemedText>
+                </View>
               </View>
-            ) : null}
-          </View>
-        )}
-      />
+            </View>
+          ) : null}
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
+            {tabs.map((tab) => (
+              <Pressable
+                key={tab}
+                style={[
+                  styles.tab,
+                  {
+                    backgroundColor: activeTab === tab ? Colors.primary.main : theme.backgroundDefault,
+                    borderColor: activeTab === tab ? Colors.primary.main : theme.border,
+                  },
+                ]}
+                onPress={() => setActiveTab(tab)}
+              >
+                <ThemedText
+                  type="bodySmall"
+                  style={[styles.tabText, { color: activeTab === tab ? "#FFFFFF" : theme.text }]}
+                >
+                  {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                </ThemedText>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+
+        <FlatList
+          data={filteredRequests}
+          keyExtractor={(item) => item._id}
+          removeClippedSubviews
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: tabBarHeight + 100 },
+          ]}
+          showsVerticalScrollIndicator={false}
+          scrollEnabled={false} // Disable nested scrolling
+          refreshing={isLoading}
+          onRefresh={refetch}
+          ListHeaderComponent={() => (
+            activeSession?.leaveWindowLabel &&
+              activeSession?.leaveWindowTo &&
+              new Date(activeSession.leaveWindowTo).setHours(23, 59, 59, 999) >= Date.now() ? (
+              <View style={[styles.leaveBanner, { backgroundColor: Colors.status.warning + '15', borderColor: Colors.status.warning + '40' }]}>
+                <View style={styles.leaveBannerIcon}>
+                  <Feather name="info" size={20} color={Colors.status.warning} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <ThemedText type="bodySmall" style={{ fontWeight: '700', color: Colors.status.warning }}>
+                    Hostel Holiday: {activeSession.leaveWindowLabel}
+                  </ThemedText>
+                  <ThemedText type="caption" secondary>
+                    {new Date(activeSession.leaveWindowFrom).toLocaleDateString()} - {new Date(activeSession.leaveWindowTo).toLocaleDateString()}
+                  </ThemedText>
+                </View>
+              </View>
+            ) : null
+          )}
+          ListEmptyComponent={() => (
+            <EmptyState title="No leave requests found" subtitle="Submit a new request to get started." icon="calendar" />
+          )}
+          renderItem={({ item }) => (
+            <View style={[styles.requestCard, { backgroundColor: theme.backgroundDefault }]}>
+              <View style={styles.requestHeader}>
+                <View style={styles.dateRange}>
+                  <Feather name="calendar" size={18} color={Colors.primary.main} />
+                  <ThemedText type="body" style={styles.dateText}>
+                    {formatDate(item.fromDate)} - {formatDate(item.toDate)}
+                  </ThemedText>
+                </View>
+                <View style={[styles.statusBadge, { backgroundColor: STATUS_COLORS[item.status as keyof typeof STATUS_COLORS] }]}>
+                  <ThemedText type="caption" style={styles.statusText}>
+                    {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
+                  </ThemedText>
+                </View>
+              </View>
+              {item.isEmergency ? (
+                <View style={styles.emergencyBadge}>
+                  <Feather name="alert-triangle" size={14} color={Colors.status.error} />
+                  <ThemedText type="caption" style={{ color: Colors.status.error }}>Emergency</ThemedText>
+                </View>
+              ) : null}
+              <ThemedText type="bodySmall" secondary style={styles.reasonText}>
+                {item.reason}
+              </ThemedText>
+              {!!item.imageUrl && (
+                <View style={styles.imagePreviewContainer}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.xs }}>
+                    <Feather name="paperclip" size={14} color={Colors.primary.main} />
+                    <ThemedText type="caption" style={{ fontWeight: '600' }}>Attachment Included</ThemedText>
+                  </View>
+                  <ThemedText type="caption" secondary numberOfLines={1}>
+                    {item.imageUrl}
+                  </ThemedText>
+                  <ThemedText type="caption" style={{ color: Colors.status.info, marginTop: 2 }}>
+                    ✓ Admin can view this link
+                  </ThemedText>
+                </View>
+              )}
+              {item.adminRemarks ? (
+                <View style={[styles.remarksContainer, { backgroundColor: theme.backgroundSecondary }]}>
+                  <ThemedText type="caption" secondary>Admin Remarks:</ThemedText>
+                  <ThemedText type="bodySmall">{item.adminRemarks}</ThemedText>
+                </View>
+              ) : null}
+            </View>
+          )}
+        />
+      </ScrollView>
 
       <Pressable
         style={[styles.fab, { backgroundColor: Colors.primary.main }]}
@@ -664,4 +755,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+
+  // Status Hub Styles (Unified)
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginBottom: Spacing.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubBlinkingDot: { width: 8, height: 8, borderRadius: 4 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

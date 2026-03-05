@@ -4,6 +4,17 @@ import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
+import Animated, {
+    FadeInDown,
+    useSharedValue,
+    withRepeat,
+    withTiming,
+    useAnimatedStyle,
+    withSequence,
+    interpolateColor
+} from 'react-native-reanimated';
+import { Platform } from 'react-native';
+import { useEffect } from "react";
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -19,6 +30,54 @@ import { EmptyState } from "@/components/EmptyState";
 type FilterTab = "pending" | "all" | "approved" | "rejected";
 
 const STATUS_COLORS = { pending: Colors.status.warning, approved: Colors.status.success, rejected: Colors.status.error };
+
+const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+    const opacity = useSharedValue(0.4);
+
+    useEffect(() => {
+        opacity.value = withRepeat(
+            withSequence(
+                withTiming(1, { duration: 1000 }),
+                withTiming(0.4, { duration: 1000 })
+            ),
+            -1,
+            true
+        );
+    }, []);
+
+    const animatedStyle = useAnimatedStyle(() => ({
+        opacity: opacity.value,
+        transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+    }));
+
+    return (
+        <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+            <Animated.View
+                style={[
+                    {
+                        width: size,
+                        height: size,
+                        borderRadius: size / 2,
+                        backgroundColor: color,
+                        ...Platform.select({
+                            web: {
+                                boxShadow: `0 0 ${size / 2}px ${color}`,
+                            },
+                            default: {
+                                shadowColor: color,
+                                shadowOffset: { width: 0, height: 0 },
+                                shadowOpacity: 0.8,
+                                shadowRadius: 6,
+                                elevation: 4,
+                            },
+                        }),
+                    },
+                    animatedStyle,
+                ]}
+            />
+        </View>
+    );
+};
 
 export default function RoomChangeApprovalsScreen() {
     const headerHeight = useHeaderHeight();
@@ -84,23 +143,50 @@ export default function RoomChangeApprovalsScreen() {
         updateStatusMutation.mutate({ id: selectedRequest._id, status, remarks: adminRemarks });
     };
 
+    const [currentTime, setCurrentTime] = useState(new Date());
+
+    useEffect(() => {
+        const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+
     return (
         <ThemedView style={styles.container}>
             <FloatingBackground primaryColor={Colors.secondary.main} secondaryColor={Colors.primary.main} />
 
-            <View style={[styles.tabContainer, { paddingTop: headerHeight + Spacing.md }]}>
+            {/* Modern Status Hub Widget */}
+            <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary, marginTop: headerHeight + Spacing.lg }]}>
+                <View style={styles.hubLeft}>
+                    <View style={styles.hubDateWrap}>
+                        <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+                        <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+                    </View>
+                </View>
+                <View style={styles.hubDivider} />
+                <View style={styles.hubRight}>
+                    <View style={styles.hubStatusRow}>
+                        <BlinkingGlow color={Colors.status.success} size={10} />
+                        <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+                            SYSTEM ONLINE
+                        </ThemedText>
+                    </View>
+                    <ThemedText type="caption" secondary>Hostel Movement Control</ThemedText>
+                </View>
+            </Animated.View>
+
+            <Animated.View entering={FadeInDown.delay(100)} style={styles.tabContainer}>
                 {["pending", "approved", "rejected", "all"].map((tab) => (
                     <Pressable
                         key={tab}
-                        style={[styles.tab, activeTab === tab && { backgroundColor: Colors.primary.main }]}
+                        style={[styles.tab, { backgroundColor: activeTab === tab ? Colors.primary.main : theme.backgroundDefault, borderColor: activeTab === tab ? Colors.primary.main : theme.border }]}
                         onPress={() => setActiveTab(tab as FilterTab)}
                     >
-                        <ThemedText style={{ color: activeTab === tab ? "#FFF" : theme.textSecondary }}>
+                        <ThemedText style={{ color: activeTab === tab ? "#FFF" : theme.textSecondary, fontWeight: '600' }}>
                             {tab.charAt(0).toUpperCase() + tab.slice(1)}
                         </ThemedText>
                     </Pressable>
                 ))}
-            </View>
+            </Animated.View>
 
             <FlatList
                 data={filteredRequests}
@@ -222,5 +308,25 @@ const styles = StyleSheet.create({
     modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
     modalBody: { gap: 10 },
     textArea: { height: 80, borderRadius: BorderRadius.sm, padding: 10, textAlignVertical: 'top', marginTop: 5 },
-    actionButtons: { flexDirection: 'row', gap: 10, marginTop: 20 }
+    actionButtons: { flexDirection: 'row', gap: 10, marginTop: 20 },
+    // Status Hub Styles
+    statusHub: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 16,
+        borderRadius: BorderRadius.xl,
+        marginHorizontal: Spacing.lg,
+        marginBottom: Spacing.md,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.05)',
+        ...Shadows.card
+    },
+    hubLeft: { flex: 1.2 },
+    hubRight: { flex: 1, alignItems: 'flex-end' },
+    hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+    hubDateWrap: { gap: 2 },
+    hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+    hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+    hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+    hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

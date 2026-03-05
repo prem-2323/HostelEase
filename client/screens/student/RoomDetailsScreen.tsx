@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { StyleSheet, View, ScrollView, Pressable, Alert, Linking, Modal, TextInput, Keyboard } from "react-native";
+import { StyleSheet, View, ScrollView, Pressable, Alert, Linking, Modal, TextInput, Keyboard, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
@@ -14,6 +14,15 @@ import { Colors, Spacing, BorderRadius, Shadows } from "@/constants/theme";
 import { FloatingBackground } from "@/components/FloatingBackground";
 import { apiRequest } from "@/lib/query-client";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
+import Animated, {
+    FadeInDown,
+    useSharedValue,
+    withRepeat,
+    withTiming,
+    useAnimatedStyle,
+    withSequence,
+    interpolateColor
+} from 'react-native-reanimated';
 
 interface Roommate {
     _id: string;
@@ -30,6 +39,54 @@ interface RoomChangeRequest {
     adminRemarks?: string;
     createdAt: string;
 }
+
+const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+    const opacity = useSharedValue(0.4);
+
+    useEffect(() => {
+        opacity.value = withRepeat(
+            withSequence(
+                withTiming(1, { duration: 1000 }),
+                withTiming(0.4, { duration: 1000 })
+            ),
+            -1,
+            true
+        );
+    }, []);
+
+    const animatedStyle = useAnimatedStyle(() => ({
+        opacity: opacity.value,
+        transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+    }));
+
+    return (
+        <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+            <Animated.View
+                style={[
+                    {
+                        width: size,
+                        height: size,
+                        borderRadius: size / 2,
+                        backgroundColor: color,
+                        ...Platform.select({
+                            web: {
+                                boxShadow: `0 0 ${size / 2}px ${color}`,
+                            },
+                            default: {
+                                shadowColor: color,
+                                shadowOffset: { width: 0, height: 0 },
+                                shadowOpacity: 0.8,
+                                shadowRadius: 6,
+                                elevation: 4,
+                            },
+                        }),
+                    },
+                    animatedStyle,
+                ]}
+            />
+        </View>
+    );
+};
 
 export default function RoomDetailsScreen() {
     const headerHeight = useHeaderHeight();
@@ -171,10 +228,38 @@ export default function RoomDetailsScreen() {
 
     const isLoading = isRoomLoading || isRequestsLoading;
 
+    const [currentTime, setCurrentTime] = useState(new Date());
+
+    useEffect(() => {
+        const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+
     return (
         <ThemedView style={styles.container}>
             <FloatingBackground primaryColor={Colors.primary.main} secondaryColor={Colors.secondary.main} />
-            <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: headerHeight + Spacing.lg, paddingBottom: tabBarHeight + 100 }]} showsVerticalScrollIndicator={false}>
+
+            {/* Modern Status Hub Widget */}
+            <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary, marginTop: headerHeight + Spacing.lg }]}>
+                <View style={styles.hubLeft}>
+                    <View style={styles.hubDateWrap}>
+                        <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+                        <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+                    </View>
+                </View>
+                <View style={styles.hubDivider} />
+                <View style={styles.hubRight}>
+                    <View style={styles.hubStatusRow}>
+                        <BlinkingGlow color={Colors.status.success} size={10} />
+                        <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+                            SYSTEM ONLINE
+                        </ThemedText>
+                    </View>
+                    <ThemedText type="caption" secondary>Hostel Ease v2.4.0</ThemedText>
+                </View>
+            </Animated.View>
+
+            <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: Spacing.md, paddingBottom: tabBarHeight + 100 }]} showsVerticalScrollIndicator={false}>
                 {roomData && roomData.currentOccupancy >= roomData.capacity && (
                     <View style={styles.fullBanner}><Feather name="alert-circle" size={18} color="#FFF" /><ThemedText style={{ color: "#FFF", fontWeight: "bold", marginLeft: 8 }}>ROOM IS FULL</ThemedText></View>
                 )}
@@ -475,4 +560,24 @@ const styles = StyleSheet.create({
     label: { marginBottom: Spacing.xs },
     input: { height: 50, borderRadius: BorderRadius.xs, paddingHorizontal: Spacing.md, fontSize: 16 },
     textAreaCustom: { height: 100, borderRadius: BorderRadius.xs, paddingHorizontal: Spacing.md, paddingTop: Spacing.md, fontSize: 16, textAlignVertical: "top" },
+    // Status Hub Styles
+    statusHub: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 16,
+        borderRadius: BorderRadius.xl,
+        marginHorizontal: Spacing.lg,
+        marginBottom: Spacing.md,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.05)',
+        ...Shadows.card
+    },
+    hubLeft: { flex: 1.2 },
+    hubRight: { flex: 1, alignItems: 'flex-end' },
+    hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+    hubDateWrap: { gap: 2 },
+    hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+    hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+    hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+    hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

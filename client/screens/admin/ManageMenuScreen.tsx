@@ -6,7 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import Animated, { FadeInDown, FadeInRight, useSharedValue, withRepeat, withTiming, useAnimatedStyle, Easing } from 'react-native-reanimated';
+import Animated, { FadeInDown, FadeInRight, useSharedValue, withRepeat, withTiming, useAnimatedStyle, Easing, withSequence, interpolateColor } from 'react-native-reanimated';
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -22,6 +22,54 @@ import { AdminStackParamList } from "@/navigation/AdminTabNavigator";
 
 type MealType = "breakfast" | "lunch" | "dinner";
 type NavigationProp = NativeStackNavigationProp<AdminStackParamList>;
+
+const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+  const opacity = useSharedValue(0.4);
+
+  useEffect(() => {
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1000 }),
+        withTiming(0.4, { duration: 1000 })
+      ),
+      -1,
+      true
+    );
+  }, []);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+  }));
+
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <Animated.View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: color,
+            ...Platform.select({
+              web: {
+                boxShadow: `0 0 ${size / 2}px ${color}`,
+              },
+              default: {
+                shadowColor: color,
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: 0.8,
+                shadowRadius: 6,
+                elevation: 4,
+              },
+            }),
+          },
+          animatedStyle,
+        ]}
+      />
+    </View>
+  );
+};
 
 // Pulsing Icon Container
 const PulsingIcon = ({ children, style }: { children: React.ReactNode, style: any }) => {
@@ -42,7 +90,7 @@ const PulsingIcon = ({ children, style }: { children: React.ReactNode, style: an
   return <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>;
 };
 
-// Blinking Dot Component
+// Legacy BlinkingDot component kept for compatibility if needed, but using BlinkingGlow for better visuals
 const BlinkingDot = ({
   color,
   duration = 1000,
@@ -54,34 +102,7 @@ const BlinkingDot = ({
   minOpacity?: number,
   maxOpacity?: number
 }) => {
-  const opacity = useRef(new RNAnimated.Value(minOpacity)).current;
-
-  // React to prop changes by restarting the animation
-  useEffect(() => {
-    // Reset to initial value first to avoid jumps
-    opacity.setValue(minOpacity);
-
-    const animation = RNAnimated.loop(
-      RNAnimated.sequence([
-        RNAnimated.timing(opacity, {
-          toValue: maxOpacity,
-          duration: duration / 2,
-          useNativeDriver: Platform.OS !== 'web'
-        }),
-        RNAnimated.timing(opacity, {
-          toValue: minOpacity,
-          duration: duration / 2,
-          useNativeDriver: Platform.OS !== 'web'
-        }),
-      ])
-    );
-
-    animation.start();
-
-    return () => animation.stop();
-  }, [duration, minOpacity, maxOpacity]);
-
-  return <RNAnimated.View style={[styles.dot, { backgroundColor: color, opacity }]} />;
+  return <BlinkingGlow color={color} size={8} />;
 };
 
 export default function ManageMenuScreen() {
@@ -302,9 +323,28 @@ export default function ManageMenuScreen() {
   return (
     <ThemedView style={styles.container}>
       <FloatingBackground primaryColor={Colors.secondary.main} secondaryColor={Colors.primary.main} />
-      <View style={[styles.headerBg, { backgroundColor: theme.backgroundSecondary, opacity: 0.5 }]} />
 
-      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: headerHeight + Spacing.lg, paddingBottom: tabBarHeight + 100 }]} showsVerticalScrollIndicator={false}>
+      {/* Modern Status Hub Widget */}
+      <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary, marginTop: headerHeight + Spacing.lg }]}>
+        <View style={styles.hubLeft}>
+          <View style={styles.hubDateWrap}>
+            <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+            <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+          </View>
+        </View>
+        <View style={styles.hubDivider} />
+        <View style={styles.hubRight}>
+          <View style={styles.hubStatusRow}>
+            <BlinkingGlow color={Colors.status.success} size={10} />
+            <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+              SYSTEM ONLINE
+            </ThemedText>
+          </View>
+          <ThemedText type="caption" secondary>Mess Management Hub</ThemedText>
+        </View>
+      </Animated.View>
+
+      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: Spacing.md, paddingBottom: tabBarHeight + 100 }]} showsVerticalScrollIndicator={false}>
 
         {/* Status Dashboard */}
         <Animated.View entering={FadeInDown.delay(100).springify()} style={[styles.statusDashboard, { backgroundColor: theme.backgroundDefault }]}>
@@ -581,4 +621,24 @@ const styles = StyleSheet.create({
   textArea: { height: 120, borderRadius: BorderRadius.sm, padding: Spacing.md, textAlignVertical: "top", fontSize: 16 },
   input: { height: Spacing.inputHeight, borderRadius: BorderRadius.sm, paddingHorizontal: Spacing.md, fontSize: 16 },
   switchContainer: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: Spacing.sm },
+  // Status Hub Styles
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginHorizontal: 0,
+    marginBottom: Spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

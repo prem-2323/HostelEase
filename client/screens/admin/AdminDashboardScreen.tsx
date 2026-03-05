@@ -6,8 +6,19 @@ import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useQuery } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
-import Animated, { FadeInDown, FadeInRight, useSharedValue, withRepeat, withTiming, useAnimatedStyle, Easing } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  FadeInRight,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  useAnimatedStyle,
+  Easing,
+  withSequence,
+  interpolateColor
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Platform } from 'react-native';
 import { FloatingBackground } from "@/components/FloatingBackground";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
 import { ThemedText } from "@/components/ThemedText";
@@ -21,15 +32,52 @@ import { AdminStackParamList } from "@/navigation/AdminTabNavigator";
 type NavigationProp = NativeStackNavigationProp<AdminStackParamList>;
 const { width } = Dimensions.get('window');
 
-const BlinkingDot = ({ color }: { color: string }) => {
-  const opacity = useRef(new RNAnimated.Value(0.3)).current;
+const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) => {
+  const opacity = useSharedValue(0.4);
+
   useEffect(() => {
-    RNAnimated.loop(RNAnimated.sequence([
-      RNAnimated.timing(opacity, { toValue: 1, duration: 800, useNativeDriver: false }),
-      RNAnimated.timing(opacity, { toValue: 0.3, duration: 800, useNativeDriver: false }),
-    ])).start();
-  }, [opacity]);
-  return <RNAnimated.View style={[styles.dot, { backgroundColor: color, opacity }]} />;
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1000 }),
+        withTiming(0.4, { duration: 1000 })
+      ),
+      -1,
+      true
+    );
+  }, []);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+  }));
+
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <Animated.View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: color,
+            ...Platform.select({
+              web: {
+                boxShadow: `0 0 ${size / 2}px ${color}`,
+              },
+              default: {
+                shadowColor: color,
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: 0.8,
+                shadowRadius: 6,
+                elevation: 4,
+              },
+            }),
+          },
+          animatedStyle,
+        ]}
+      />
+    </View>
+  );
 };
 
 interface StatCardProps {
@@ -66,7 +114,7 @@ function StatCard({ icon, title, value, color, onPress, showAlert }: StatCardPro
         <View style={[styles.statIcon, { backgroundColor: color + "15" }]}><Feather name={icon} size={22} color={color} /></View>
         {showAlert && (
           <View style={[styles.alertBadge, { backgroundColor: color + '20' }]}>
-            <BlinkingDot color={color} />
+            <BlinkingGlow color={color} size={8} />
             <ThemedText type="caption" style={{ color: color, fontWeight: '700', fontSize: 10 }}>ACTION</ThemedText>
           </View>
         )}
@@ -94,8 +142,8 @@ export default function AdminDashboardScreen() {
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
   });
-  const { data: hostelSettings } = useQuery({ 
-    queryKey: ['hostel-settings', user?.hostelBlock], 
+  const { data: hostelSettings } = useQuery({
+    queryKey: ['hostel-settings', user?.hostelBlock],
     queryFn: getQueryFn({ on401: 'returnNull' }),
     enabled: !!user?.hostelBlock,
     refetchOnMount: true,
@@ -126,7 +174,8 @@ export default function AdminDashboardScreen() {
   const CAROUSEL_ITEMS = [
     { id: 1, title: "Hostel Occupancy", subtitle: "Block A is almost full", bg: [Colors.primary.main, Colors.primary.pressed], icon: "home" },
     { id: 2, title: "Leave Approvals", subtitle: "New requests pending", bg: [Colors.status.warning, "#d97706"], icon: "clock" },
-    { id: 3, title: "Maintenance", subtitle: "3 Reports resolved", bg: [Colors.secondary.main, Colors.secondary.pressed], icon: "tool" },
+    { id: 3, title: "Gate Management", subtitle: "Manage student movement", bg: [Colors.secondary.main, Colors.secondary.pressed], icon: "shield" },
+    { id: 4, title: "Maintenance", subtitle: "3 Reports resolved", bg: [Colors.status.info, Colors.status.info + '99'], icon: "tool" },
   ];
 
   const infiniteCarouselData = useMemo(() => {
@@ -151,6 +200,13 @@ export default function AdminDashboardScreen() {
     }, 4000);
     return () => clearInterval(interval);
   }, [infiniteCarouselData.length]);
+
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const logoScale = useSharedValue(1);
   useEffect(() => {
@@ -198,7 +254,27 @@ export default function AdminDashboardScreen() {
           </View>
         </View>
 
-        <View style={{ height: Spacing.md }} />
+        {/* Modern Status Hub Widget */}
+        <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary }]}>
+          <View style={styles.hubLeft}>
+            <View style={styles.hubDateWrap}>
+              <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>
+              <ThemedText type="caption" secondary style={styles.hubDate}>{currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</ThemedText>
+            </View>
+          </View>
+          <View style={styles.hubDivider} />
+          <View style={styles.hubRight}>
+            <View style={styles.hubStatusRow}>
+              <BlinkingGlow color={Colors.status.success} size={10} />
+              <ThemedText style={[styles.hubStatusText, { color: Colors.status.success }]}>
+                SYSTEM ONLINE
+              </ThemedText>
+            </View>
+            <ThemedText type="caption" secondary>Hostel Command Center</ThemedText>
+          </View>
+        </Animated.View>
+
+        <View style={{ height: Spacing.xs }} />
 
         <Animated.View entering={FadeInRight.delay(100)} style={{ marginBottom: Spacing.xl }}>
           <FlatList
@@ -242,6 +318,7 @@ export default function AdminDashboardScreen() {
 
         <ThemedText type="h3" style={styles.sectionTitle}>Quick Actions</ThemedText>
         <Animated.View entering={FadeInDown.delay(300)} style={styles.actionsGrid}>
+          <Pressable style={[styles.actionCard, { backgroundColor: theme.backgroundSecondary }]} onPress={() => navigation.getParent()?.navigate("ApprovalsTab", { screen: "GateDashboard" })}><View style={[styles.actionIcon, { backgroundColor: Colors.primary.main + '20' }]}><Feather name="shield" size={24} color={Colors.primary.main} /></View><ThemedText type="body" style={styles.actionText}>Gate Pass</ThemedText></Pressable>
           <Pressable style={[styles.actionCard, { backgroundColor: theme.backgroundSecondary }]} onPress={() => navigation.getParent()?.navigate("ManageTab", { screen: "ManageRooms" })}><View style={[styles.actionIcon, { backgroundColor: Colors.primary.main + '20' }]}><Feather name="home" size={24} color={Colors.primary.main} /></View><ThemedText type="body" style={styles.actionText}>Room Allotment</ThemedText></Pressable>
           <Pressable style={[styles.actionCard, { backgroundColor: theme.backgroundSecondary }]} onPress={() => navigation.getParent()?.navigate("ManageTab", { screen: "ManageMenu" })}><View style={[styles.actionIcon, { backgroundColor: Colors.primary.main + '20' }]}><Feather name="book-open" size={24} color={Colors.primary.main} /></View><ThemedText type="body" style={styles.actionText}>Manage Menu</ThemedText></Pressable>
           <Pressable style={[styles.actionCard, { backgroundColor: theme.backgroundSecondary }]} onPress={() => navigation.getParent()?.navigate("AttendanceTab")}><View style={[styles.actionIcon, { backgroundColor: Colors.status.success + '20' }]}><Feather name="calendar" size={24} color={Colors.status.success} /></View><ThemedText type="body" style={styles.actionText}>Attendance</ThemedText></Pressable>
@@ -294,8 +371,6 @@ export default function AdminDashboardScreen() {
         <Pressable
           style={styles.modalOverlay}
           onPress={() => setShowNotifications(false)}
-          accessibilityRole="button"
-          accessibilityLabel="Close notifications"
         >
           <Animated.View entering={FadeInDown.springify()} style={[styles.notificationPopup, { backgroundColor: theme.backgroundSecondary, top: insets.top + 60 }]}>
             <View style={styles.popupHeader}><ThemedText type="h3">Notifications</ThemedText><Pressable onPress={() => setShowNotifications(false)} accessibilityRole="button" accessibilityLabel="Close notifications panel" hitSlop={10} android_ripple={{ color: "rgba(0,0,0,0.08)", borderless: true }}><Feather name="x" size={20} color={theme.text} /></Pressable></View>
@@ -304,6 +379,7 @@ export default function AdminDashboardScreen() {
                 {adminStats.pendingLeaveCount > 0 && (<Pressable style={[styles.notifItem, { backgroundColor: Colors.status.warning + '10' }]} onPress={() => { setShowNotifications(false); navigation.getParent()?.navigate("ApprovalsTab"); }}><Feather name="clock" size={20} color={Colors.status.warning} /><View style={{ flex: 1 }}><ThemedText type="bodySmall" style={{ fontWeight: '600' }}>Pending Leave Requests</ThemedText><ThemedText type="caption" secondary>{adminStats.pendingLeaveCount} students waiting for approval</ThemedText></View><Feather name="chevron-right" size={16} color={theme.textSecondary} /></Pressable>)}
                 {adminStats.openComplaintCount > 0 && (<Pressable style={[styles.notifItem, { backgroundColor: Colors.status.error + '10' }]} onPress={() => { setShowNotifications(false); navigation.navigate("ComplaintManagement"); }}><Feather name="alert-circle" size={20} color={Colors.status.error} /><View style={{ flex: 1 }}><ThemedText type="bodySmall" style={{ fontWeight: '600' }}>Unresolved Complaints</ThemedText><ThemedText type="caption" secondary>{adminStats.openComplaintCount} complaints need attention</ThemedText></View><Feather name="chevron-right" size={16} color={theme.textSecondary} /></Pressable>)}
                 {adminStats.pendingRoomChanges > 0 && (<Pressable style={[styles.notifItem, { backgroundColor: Colors.secondary.main + '10' }]} onPress={() => { setShowNotifications(false); navigation.getParent()?.navigate("ApprovalsTab", { screen: "RoomChangeApprovals" }); }}><Feather name="home" size={20} color={Colors.secondary.main} /><View style={{ flex: 1 }}><ThemedText type="bodySmall" style={{ fontWeight: '600' }}>Room Change Requests</ThemedText><ThemedText type="caption" secondary>{adminStats.pendingRoomChanges} requests waiting for approval</ThemedText></View><Feather name="chevron-right" size={16} color={theme.textSecondary} /></Pressable>)}
+                <Pressable style={[styles.notifItem, { backgroundColor: Colors.primary.main + '10' }]} onPress={() => { setShowNotifications(false); navigation.navigate("Notifications" as any); }}><Feather name="alert-triangle" size={20} color={Colors.primary.main} /><View style={{ flex: 1 }}><ThemedText type="bodySmall" style={{ fontWeight: '600' }}>Late Return Alerts</ThemedText><ThemedText type="caption" secondary>View all gate pass notifications</ThemedText></View><Feather name="chevron-right" size={16} color={theme.textSecondary} /></Pressable>
               </View>
             ) : (
               <View style={{ padding: 20, alignItems: 'center' }}>
@@ -386,5 +462,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     justifyContent: 'center',
     alignItems: 'center',
-  }
+  },
+  // Status Hub Styles
+  statusHub: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: BorderRadius.xl,
+    marginHorizontal: 0,
+    marginBottom: Spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    ...Shadows.card
+  },
+  hubLeft: { flex: 1.2 },
+  hubRight: { flex: 1, alignItems: 'flex-end' },
+  hubDivider: { width: 1, height: '100%', backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: 16 },
+  hubDateWrap: { gap: 2 },
+  hubTime: { fontSize: 22, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  hubDate: { fontWeight: '600', textTransform: 'uppercase' },
+  hubStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  hubStatusText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });
