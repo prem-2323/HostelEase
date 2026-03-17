@@ -11,7 +11,7 @@ import Animated, {
   withTiming,
   useAnimatedStyle,
   withSequence,
-  interpolateColor
+  interpolate
 } from "react-native-reanimated";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
@@ -126,7 +126,7 @@ const BlinkingGlow = ({ color, size = 12 }: { color: string; size?: number }) =>
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
-    transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+    transform: [{ scale: interpolate(opacity.value, [0.4, 1], [1, 1.2]) }],
   }));
 
   return (

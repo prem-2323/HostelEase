@@ -16,7 +16,7 @@ import Animated, {
   withSequence,
   withTiming,
   useAnimatedStyle,
-  interpolateColor
+  interpolate
 } from "react-native-reanimated";
 
 import { ThemedText } from "@/components/ThemedText";
@@ -187,7 +187,7 @@ export default function AttendanceScreen() {
 
     const animatedStyle = useAnimatedStyle(() => ({
       opacity: opacity.value,
-      transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+      transform: [{ scale: interpolate(opacity.value, [0.4, 1], [1, 1.2]) }],
     }));
 
     return (

@@ -18,7 +18,7 @@ import Animated, {
   Easing,
   withDelay,
   withSequence,
-  interpolateColor
+  interpolate
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FloatingBackground } from "@/components/FloatingBackground";
@@ -182,7 +182,7 @@ export default function StudentDashboardScreen() {
 
     const animatedStyle = useAnimatedStyle(() => ({
       opacity: opacity.value,
-      transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+      transform: [{ scale: interpolate(opacity.value, [0.4, 1], [1, 1.2]) }],
     }));
 
     return (

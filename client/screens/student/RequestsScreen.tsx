@@ -12,7 +12,7 @@ import Animated, {
   withTiming,
   useAnimatedStyle,
   withSequence,
-  interpolateColor
+  interpolate
 } from "react-native-reanimated";
 
 import { ThemedText } from "@/components/ThemedText";
@@ -133,7 +133,7 @@ export default function RequestsScreen() {
 
     const animatedStyle = useAnimatedStyle(() => ({
       opacity: opacity.value,
-      transform: [{ scale: interpolateColor(opacity.value, [0.4, 1], [1, 1.2]) as any }],
+      transform: [{ scale: interpolate(opacity.value, [0.4, 1], [1, 1.2]) }],
     }));
 
     return (
