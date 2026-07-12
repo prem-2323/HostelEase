@@ -704,6 +704,69 @@ export default function AuthScreen() {
             {mode === "login" ? "Sign In" : "Create Account"}
           </Button>
 
+          {mode === "login" && (
+            <View style={styles.autoSignInSection}>
+              <View style={styles.divider}>
+                <View style={styles.dividerLine} />
+                <ThemedText type="caption" style={styles.dividerText}>Quick Login</ThemedText>
+                <View style={styles.dividerLine} />
+              </View>
+              <View style={styles.autoSignInRow}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.autoSignInBtn,
+                    { backgroundColor: pressed ? '#E8F5E9' : '#F0FFF4' },
+                    { borderColor: '#4CAF50' },
+                  ]}
+                  onPress={async () => {
+                    setRole("student");
+                    setRegisterId("STU001");
+                    setPassword("password123");
+                    await new Promise(r => setTimeout(r, 100));
+                    handleSubmit();
+                  }}
+                >
+                  <Feather name="user" size={14} color="#4CAF50" />
+                  <ThemedText type="caption" style={{ color: '#4CAF50', fontWeight: '600' }}>Student</ThemedText>
+                </Pressable>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.autoSignInBtn,
+                    { backgroundColor: pressed ? '#FFF3E0' : '#FFF8E1' },
+                    { borderColor: '#FF9800' },
+                  ]}
+                  onPress={async () => {
+                    setRole("admin");
+                    setRegisterId("ADM001");
+                    setPassword("password123");
+                    await new Promise(r => setTimeout(r, 100));
+                    handleSubmit();
+                  }}
+                >
+                  <Feather name="shield" size={14} color="#FF9800" />
+                  <ThemedText type="caption" style={{ color: '#FF9800', fontWeight: '600' }}>Admin</ThemedText>
+                </Pressable>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.autoSignInBtn,
+                    { backgroundColor: pressed ? '#E3F2FD' : '#EBF5FB' },
+                    { borderColor: '#2196F3' },
+                  ]}
+                  onPress={async () => {
+                    setRole("gatekeeper");
+                    setRegisterId("GTK001");
+                    setPassword("password123");
+                    await new Promise(r => setTimeout(r, 100));
+                    handleSubmit();
+                  }}
+                >
+                  <Feather name="lock" size={14} color="#2196F3" />
+                  <ThemedText type="caption" style={{ color: '#2196F3', fontWeight: '600' }}>Gate</ThemedText>
+                </Pressable>
+              </View>
+            </View>
+          )}
+
           <View ref={registerSwitcherRef} style={styles.switchModeContainer}>
             <ThemedText type="bodySmall" style={styles.switchModeText}>
               {mode === "login" ? "Don't have an account?" : "Already have an account?"}
@@ -1289,8 +1352,39 @@ const styles = StyleSheet.create({
     ...Shadows.modal,
     gap: 10,
   },
+  autoSignInSection: {
+    marginTop: Spacing.lg,
+  },
+  divider: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: Spacing.md,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: "#E5E7EB",
+  },
+  dividerText: {
+    color: "#9CA3AF",
+    marginHorizontal: Spacing.md,
+  },
+  autoSignInRow: {
+    flexDirection: "row",
+    gap: Spacing.sm,
+  },
+  autoSignInBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingVertical: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+  },
   forgotButton: {
-    paddingVertical: 4,
+    padding: Spacing.xs,
   },
   forgotText: {
     color: Colors.primary.main,
