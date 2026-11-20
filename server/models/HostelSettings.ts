@@ -9,7 +9,7 @@ export interface IHostelSettings extends Document {
 }
 
 const HostelSettingsSchema = new Schema({
-    hostelBlock: { type: String, required: true, unique: true },
+    hostelBlock: { type: String, required: true },
     leaveWindowFrom: { type: Date, default: null },
     leaveWindowTo: { type: Date, default: null },
     leaveWindowLabel: { type: String, default: "" },
@@ -19,5 +19,10 @@ const HostelSettingsSchema = new Schema({
     toJSON: { virtuals: true },
     toObject: { virtuals: true }
 });
+
+HostelSettingsSchema.index(
+    { institutionId: 1, hostelBlock: 1 },
+    { unique: true }
+);
 
 export default mongoose.models.HostelSettings || mongoose.model<IHostelSettings>("HostelSettings", HostelSettingsSchema);

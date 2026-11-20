@@ -56,17 +56,12 @@ router.get("/user", authMiddleware, async (req: any, res) => {
 ========================= */
 router.get("/user/:userId", authMiddleware, async (req: any, res) => {
   try {
-    // Security check: only allow own data or admin of SAME block
+    // Security check: only allow own data or an administrator in this institution
     if (req.params.userId !== req.user.id) {
       if (req.user.role?.toLowerCase() !== "admin") {
         return res.status(403).json({ message: "Unauthorized" });
       }
 
-      // Check if target user is in same block as admin
-      const targetUser = await User.findById(req.params.userId);
-      if (!targetUser || targetUser.hostelBlock !== req.user.hostelBlock) {
-        return res.status(403).json({ message: "Unauthorized to view requests from another block" });
-      }
     }
 
     const requests = await LeaveRequest.find({
@@ -80,7 +75,7 @@ router.get("/user/:userId", authMiddleware, async (req: any, res) => {
 });
 
 /* =========================
-   ADMIN → VIEW BLOCK
+   ADMIN → VIEW INSTITUTION
 ========================= */
 router.get("/", authMiddleware, async (req: any, res) => {
   try {
@@ -91,9 +86,7 @@ router.get("/", authMiddleware, async (req: any, res) => {
       return res.status(403).json({ message: "Admin only" });
     }
 
-    const requests = await LeaveRequest.find({
-      hostelBlock: admin.hostelBlock,
-    })
+    const requests = await LeaveRequest.find({})
       .populate("userId", "name registerId")
       .sort({ createdAt: -1 });
 
@@ -122,7 +115,6 @@ router.patch("/:id/status", authMiddleware, async (req: any, res) => {
     const request = await LeaveRequest.findOneAndUpdate(
       {
         _id: req.params.id,
-        hostelBlock: admin.hostelBlock, // Use fresh DB value
       },
       { status, adminRemarks },
       { new: true }

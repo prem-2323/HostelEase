@@ -9,16 +9,10 @@ const router = express.Router();
 // Get all room change requests for a user
 router.get('/user/:userId', authMiddleware, async (req: any, res) => {
     try {
-        // Security: Ensure user is viewing their own requests OR is an admin of the same block
+        // Tenant scoping ensures admins can only access students in their institution.
         if (req.user.id !== req.params.userId) {
             if (req.user.role?.toLowerCase() !== 'admin') {
                 return res.status(403).json({ error: 'Unauthorized' });
-            }
-
-            // If admin, check if target user is in same block
-            const targetUser = await User.findById(req.params.userId);
-            if (!targetUser || targetUser.hostelBlock !== req.user.hostelBlock) {
-                return res.status(403).json({ error: 'Unauthorized to view requests from another block' });
             }
         }
 
@@ -80,19 +74,17 @@ router.post('/', authMiddleware, async (req: any, res) => {
     }
 });
 
-// Admin: Get all requests for a hostel block
+// Admin: Get requests for one block, or all blocks when `all` is requested.
 router.get('/hostel/:hostelBlock', authMiddleware, async (req: any, res) => {
     try {
         if (req.user.role?.toLowerCase() !== 'admin') {
             return res.status(403).json({ error: 'Admin only' });
         }
 
-        // Strict Isolation
-        if (req.user.hostelBlock !== req.params.hostelBlock) {
-            return res.status(403).json({ error: 'Unauthorized to view other hostel blocks' });
-        }
-
-        const requests = await RoomChangeRequest.find({ hostelBlock: req.params.hostelBlock })
+        const query = req.params.hostelBlock.toLowerCase() === 'all'
+            ? {}
+            : { hostelBlock: req.params.hostelBlock };
+        const requests = await RoomChangeRequest.find(query)
             .populate('userId', 'name registerId')
             .sort({ createdAt: -1 });
         res.json(requests);
@@ -114,11 +106,6 @@ router.put('/:id', authMiddleware, async (req: any, res) => {
         const request = await RoomChangeRequest.findById(requestId);
         if (!request) {
             return res.status(404).json({ error: 'Request not found' });
-        }
-
-        // Strict Isolation check
-        if (request.hostelBlock !== req.user.hostelBlock) {
-            return res.status(403).json({ error: 'Unauthorized to manage requests from another block' });
         }
 
         // If approving, perform the actual room change

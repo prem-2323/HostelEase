@@ -13,7 +13,7 @@ import User from '../models/User';
 import Notification, { NotificationType } from '../models/Notification';
 import CurfewConfig from '../models/CurfewConfig';
 import GatePassExtension from '../models/GatePassExtension';
-import { HOSTEL_LOCATIONS } from '../config/hostels';
+import Institution from '../models/Institution';
 import {
   consumeTokenIfUsable,
   createSignedGateQrToken,
@@ -32,6 +32,7 @@ interface RequestUser {
   id: string;
   role: 'student' | 'admin' | 'gatekeeper';
   hostelBlock: string;
+  institutionId: string;
 }
 
 interface RequestWithUser extends Request {
@@ -962,16 +963,17 @@ router.post('/scan/hostel-entry', authMiddleware, requireRoles(['gatekeeper']), 
       return res.status(consumeResult.status).json({ error: consumeResult.error });
     }
 
-    const userRecord = await User.findById(tokenCheck.payload.userId)
-      .select('hostelBlock')
-      .lean<{ hostelBlock: string }>();
+    const userRecord = await User.findById(tokenCheck.payload.userId).select('_id');
     if (!userRecord) {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    const hostelConfig = HOSTEL_LOCATIONS[userRecord.hostelBlock];
-    if (!hostelConfig || !hostelConfig.center || !hostelConfig.radius) {
-      return res.status(400).json({ error: 'Hostel geofence not configured for user block' });
+    const institution = await Institution.findById(req.user!.institutionId).select('name geofence');
+    const geofence = institution?.geofence;
+    if (!geofence) {
+      return res.status(409).json({
+        error: 'Campus location is not configured. Ask your institution administrator to set it.',
+      });
     }
 
     if (typeof parsed.data.latitude !== 'number' || typeof parsed.data.longitude !== 'number') {
@@ -981,11 +983,11 @@ router.post('/scan/hostel-entry', authMiddleware, requireRoles(['gatekeeper']), 
     const distance = getDistanceMeters(
       parsed.data.latitude,
       parsed.data.longitude,
-      hostelConfig.center.latitude,
-      hostelConfig.center.longitude
+      geofence.latitude,
+      geofence.longitude
     );
-    if (distance > hostelConfig.radius) {
-      return res.status(400).json({ error: 'Location outside hostel radius. Hostel entry denied.' });
+    if (distance > geofence.radiusMeters) {
+      return res.status(400).json({ error: 'Location outside campus boundary. Entry denied.' });
     }
 
     const now = new Date();

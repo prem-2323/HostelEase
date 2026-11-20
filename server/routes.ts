@@ -1,10 +1,12 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "node:http";
 import connectToDatabase from "./db";
+import { tenantScopeMiddleware } from "./middleware/tenantScope";
 import { loadModels } from "./services/faceRecognition";
 
 // Import routes
 import authRoutes from "./routes/auth";
+import institutionRoutes from "./routes/institutions";
 import userRoutes from "./routes/users";
 import attendanceRoutes from "./routes/attendances";
 import leaveRequestRoutes from "./routes/leaveRequests";
@@ -26,23 +28,10 @@ import userFeedbackRoutes from "./routes/userFeedback";
 import notificationRoutes from "./routes/notifications";
 import { startCurfewMonitor } from "./services/gateCurfewMonitor";
 import { startLateCheckMonitor } from "./services/lateCheckService";
-import GateConfig from "./models/GateConfig";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Connect to MongoDB
   await connectToDatabase();
-
-  for (let gateNumber = 1; gateNumber <= 11; gateNumber++) {
-    const envCode = process.env[`GATE_${gateNumber}_CODE`];
-    const fallbackCode = `gate-${gateNumber}-code`;
-    const gateCode = (envCode && envCode.trim()) ? envCode.trim() : fallbackCode;
-
-    await GateConfig.updateOne(
-      { gateNumber },
-      { $setOnInsert: { gateNumber, gateCode, assigned: false } },
-      { upsert: true }
-    );
-  }
 
   // Load face recognition models (required for attendance face verification)
   try {
@@ -54,7 +43,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   // API routes
+  app.get("/api/health", (_req, res) => {
+    res.json({ success: true, message: "API is running 🚀" });
+  });
+  app.use(tenantScopeMiddleware);
   app.use("/api/auth", authRoutes);
+  app.use("/api/institutions", institutionRoutes);
   app.use("/api/users", userRoutes);
   app.use("/api/attendances", attendanceRoutes);
   app.use("/api/attendance", attendanceRoutes); // Support singular form used by some mobile screens
@@ -79,13 +73,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   startCurfewMonitor();
   startLateCheckMonitor();
-
-  app.get("/api/health", (_req, res) => {
-  res.json({
-    success: true,
-    message: "API is running 🚀"
-  });
-});
 
   const server = createServer(app);
   return server;

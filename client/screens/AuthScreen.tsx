@@ -1,1166 +1,778 @@
-import React, { useState, useEffect, useRef } from "react";
-import { StyleSheet, View, TextInput, Pressable, Alert, Modal, FlatList, Dimensions } from "react-native";
+import React, { useState } from "react";
+import {
+  Alert,
+  Modal,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Feather } from "@expo/vector-icons";
-import { BlurView } from 'expo-blur';
-import Animated, {
-  FadeInDown,
-  FadeInUp,
-  FadeInRight,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-  withDelay,
-  useAnimatedStyle,
-  Easing
-} from 'react-native-reanimated';
-
 import { ThemedText } from "@/components/ThemedText";
 import { Button } from "@/components/Button";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
-import { useAuth } from "@/contexts/AuthContext";
-import { Colors, Spacing, BorderRadius, Typography, Shadows } from "@/constants/theme";
-import { HOSTEL_BLOCKS, HOSTEL_CODES } from "@/constants/hostels";
 import { FloatingBackground } from "@/components/FloatingBackground";
-import { LoadingOverlay } from "@/components/LoadingOverlay";
-import { useModalFocus } from "@/hooks/useModalFocus";
+import { useAuth } from "@/contexts/AuthContext";
+import { Colors, BorderRadius, Spacing } from "@/constants/theme";
 import { apiRequest } from "@/lib/query-client";
 
-const { width } = Dimensions.get('window');
+type AuthMode = "login" | "register" | "setup";
+type UserRole = "student" | "admin" | "gatekeeper";
+type InstitutionType = "school" | "college" | "university" | "hostel" | "other";
 
-// Feature data for the carousel
-const FEATURES = [
-  { id: 1, title: "Smart Attendance", subtitle: "Locate & Mark in seconds", icon: "map-pin", color: "#3B82F6" },
-  { id: 2, title: "Digital Mess Menu", subtitle: "Check & Vote for dishes", icon: "coffee", color: "#F59E0B" },
-  { id: 3, title: "Leave Requests", subtitle: "Apply & Track status live", icon: "file-text", color: "#8B5CF6" },
-  { id: 4, title: "Issue Reporting", subtitle: "Anonymous complaints", icon: "alert-circle", color: "#EF4444" },
+const ROLES: { value: UserRole; label: string; icon: string }[] = [
+  { value: "student", label: "Student", icon: "user" },
+  { value: "admin", label: "Admin", icon: "shield" },
+  { value: "gatekeeper", label: "Gatekeeper", icon: "key" },
 ];
 
-type AuthMode = "login" | "register";
-type UserRole = "student" | "admin" | "gatekeeper";
+const INSTITUTION_TYPES: { value: InstitutionType; label: string }[] = [
+  { value: "school", label: "School" },
+  { value: "college", label: "College" },
+  { value: "university", label: "University" },
+  { value: "hostel", label: "Hostel" },
+  { value: "other", label: "Other" },
+];
+
+// These public credentials belong only to the isolated CampusEase demo tenant.
+const DEMO_INSTITUTION_CODE = "CAMPUSDEMO";
+const DEMO_PASSWORD = "CampusDemo2026!";
+const DEMO_ACCOUNT_IDS: Record<UserRole, string> = {
+  student: "DEMO-STUDENT",
+  admin: "DEMO-ADMIN",
+  gatekeeper: "DEMO-GATEKEEPER",
+};
+
+function FormField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  icon,
+  secureTextEntry,
+  autoCapitalize = "sentences",
+  keyboardType,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+  icon: string;
+  secureTextEntry?: boolean;
+  autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  keyboardType?: "default" | "email-address" | "phone-pad" | "number-pad";
+}) {
+  return (
+    <View style={styles.field}>
+      <ThemedText type="caption" style={styles.fieldLabel}>{label}</ThemedText>
+      <View style={styles.inputShell}>
+        <Feather name={icon as any} size={18} color="#718096" style={styles.fieldIcon} />
+        <TextInput
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor="#9AA5B1"
+          secureTextEntry={secureTextEntry}
+          autoCapitalize={autoCapitalize}
+          keyboardType={keyboardType}
+          style={styles.input}
+        />
+      </View>
+    </View>
+  );
+}
 
 export default function AuthScreen() {
   const insets = useSafeAreaInsets();
-  const { login, register } = useAuth();
-
+  const { login, register, createInstitution } = useAuth();
   const [mode, setMode] = useState<AuthMode>("login");
   const [role, setRole] = useState<UserRole>("student");
-  const [registerId, setRegisterId] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [institutionCode, setInstitutionCode] = useState("");
+  const [institutionName, setInstitutionName] = useState("");
+  const [institutionType, setInstitutionType] = useState<InstitutionType>("college");
+  const [institutionAddress, setInstitutionAddress] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
   const [name, setName] = useState("");
+  const [registerId, setRegisterId] = useState("");
   const [phone, setPhone] = useState("");
-  const [roomNumber, setRoomNumber] = useState("");
   const [hostelBlock, setHostelBlock] = useState("");
+  const [roomNumber, setRoomNumber] = useState("");
   const [gateNumber, setGateNumber] = useState("");
   const [gateCode, setGateCode] = useState("");
-  const [showHostelModal, setShowHostelModal] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [adminCode, setAdminCode] = useState("");
-  const [studentHostelCode, setStudentHostelCode] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  // Forgot Password States
-  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [showForgot, setShowForgot] = useState(false);
   const [forgotStep, setForgotStep] = useState<"verify" | "reset">("verify");
-  const [forgotUserRole, setForgotUserRole] = useState<UserRole>("student");
-  const [forgotRegisterId, setForgotRegisterId] = useState("");
-  const [forgotStudentHostelCode, setForgotStudentHostelCode] = useState("");
-  const [forgotHostelBlock, setForgotHostelBlock] = useState("");
-  const [forgotPassword, setForgotPassword] = useState("");
-  const [forgotConfirmPassword, setForgotConfirmPassword] = useState("");
+  const [forgotRole, setForgotRole] = useState<UserRole>("student");
+  const [forgotCode, setForgotCode] = useState("");
+  const [forgotId, setForgotId] = useState("");
   const [resetToken, setResetToken] = useState("");
-  const [forgotErrors, setForgotErrors] = useState<Record<string, string>>({});
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [forgotError, setForgotError] = useState("");
   const [forgotLoading, setForgotLoading] = useState(false);
-  const [showForgotPassword, setShowForgotPassword] = useState(false);
 
-  const hostelModalRef = useRef<View>(null);
-  const forgotModalRef = useRef<View>(null);
-  const registerSwitcherRef = useRef<View>(null);
+  const clearError = () => setError("");
 
-  useModalFocus(hostelModalRef, showHostelModal);
-  useModalFocus(forgotModalRef, showForgotModal);
-  useModalFocus(registerSwitcherRef, mode === "register");
+  const handleDemoSignIn = async () => {
+    const demoRegisterId = DEMO_ACCOUNT_IDS[role];
+    setError("");
+    setInstitutionCode(DEMO_INSTITUTION_CODE);
+    setRegisterId(demoRegisterId);
+    setPassword(DEMO_PASSWORD);
+    setLoading(true);
+    try {
+      const result = await login(
+        demoRegisterId,
+        DEMO_PASSWORD,
+        role,
+        DEMO_INSTITUTION_CODE
+      );
+      if (!result.success) setError(result.error || "Demo sign in failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const logoScale = useSharedValue(1);
-
-  useEffect(() => {
-    logoScale.value = withRepeat(
-      withTiming(1.08, { duration: 2000, easing: Easing.inOut(Easing.ease) }),
-      -1,
-      true
-    );
-  }, []);
-
-  const logoAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: logoScale.value }],
-  }));
+  const openInstitutionSetup = () => {
+    setRole("admin");
+    setMode("setup");
+    clearError();
+  };
 
   const handleSubmit = async () => {
-    setErrors({});
-    const newErrors: Record<string, string> = {};
-
-    if (!registerId) newErrors.registerId = "Register Number / Staff ID is required";
-    if (!password) newErrors.password = "Password is required";
-
-    if (mode === "register") {
-      if (!name) newErrors.name = "Name is required";
-      // Phone is optional
-      if (role === "student" && !roomNumber) newErrors.roomNumber = "Room Number is required";
-      if ((role === "student" || role === "admin") && !hostelBlock) {
-        newErrors.hostelBlock = "Hostel Block is required";
-      }
-      if (role === "gatekeeper" && !gateNumber.trim()) {
-        newErrors.gateNumber = "Gate Number is required";
-      } else if (role === "gatekeeper") {
-        const parsedGateNumber = Number(gateNumber.trim());
-        if (!Number.isInteger(parsedGateNumber) || parsedGateNumber < 1 || parsedGateNumber > 11) {
-          newErrors.gateNumber = "Gate Number must be between 1 and 11";
-        }
-      }
-      if (role === "gatekeeper" && !gateCode.trim()) {
-        newErrors.gateCode = "Gate Code is required";
-      }
-
-      if (password && confirmPassword && password !== confirmPassword) {
-        newErrors.password = "Passwords do not match";
-      }
-      if (password && password.length < 6) {
-        newErrors.password = "Password must be at least 6 characters";
-      }
-    }
-
-    // Hostel Block Validation (Only for registration)
-    if (mode === "register" && (role === "student" || role === "admin") && !hostelBlock) {
-      newErrors.hostelBlock = "Hostel Block is required";
-    }
-
-    // Admin Security Code Validation (Only for admin login/register)
-    if (role === "admin") {
-      if (mode === "register" && !adminCode) {
-        newErrors.adminCode = "Unique Hostel Code is required";
-      } else if (mode === "register" && adminCode !== HOSTEL_CODES[hostelBlock]) {
-        newErrors.adminCode = "Incorrect unique code for this hostel";
-      }
-    }
-
-    // Student Hostel Code Validation (Only for registration)
-    if (role === "student" && mode === "register") {
-      if (!studentHostelCode) {
-        newErrors.studentHostelCode = "Unique Hostel Code is required";
-      } else if (studentHostelCode !== HOSTEL_CODES[hostelBlock]) {
-        newErrors.studentHostelCode = "Incorrect unique code for this hostel";
-      }
-    }
-
-    if (Object.keys(newErrors).length > 0) {
-      setErrors(newErrors);
+    clearError();
+    if (mode === "register" && role === "admin") {
+      openInstitutionSetup();
       return;
     }
 
-    setIsLoading(true);
-    try {
-      if (mode === "login") {
-        const result = await login(registerId, password, role);
-        if (!result.success) {
-          const errMsg = result.error || "Invalid credentials";
-          if (errMsg.includes("Register Number") || errMsg.includes("Staff ID") || errMsg.includes("User not found")) {
-            setErrors({ registerId: errMsg });
-          } else if (errMsg.includes("Password") || errMsg.includes("credentials")) {
-            setErrors({ password: errMsg });
-          } else {
-            // Fallback for generic errors
-            Alert.alert("Login Failed", errMsg);
-          }
-        }
-      } else {
-        const result = await register({
-          registerId,
-          password,
-          name,
-          phone: phone || undefined,
-          role,
-            gateNumber: role === "gatekeeper" ? Number(gateNumber.trim()) : undefined,
-            gateCode: role === "gatekeeper" ? gateCode.trim() : undefined,
-          roomNumber: role === "student" ? roomNumber : undefined,
-            hostelBlock: role === "student" || role === "admin" ? hostelBlock : undefined,
+    if (mode === "setup") {
+      if (!institutionName.trim() || !name.trim() || !registerId.trim()) {
+        setError("Enter the institution name and first administrator details.");
+        return;
+      }
+      if (password.length < 8) {
+        setError("Use a password with at least 8 characters.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const result = await createInstitution({
+          name: institutionName.trim(),
+          type: institutionType,
+          address: institutionAddress.trim() || undefined,
+          contactEmail: contactEmail.trim() || undefined,
+          adminName: name.trim(),
+          adminRegisterId: registerId.trim(),
+          adminPassword: password,
+          adminPhone: phone.trim() || undefined,
         });
         if (!result.success) {
-          const errMsg = result.error || "Could not create account";
-          if (errMsg.includes("User already exists")) {
-            setErrors({ registerId: errMsg });
-          } else if (errMsg.toLowerCase().includes("room") && (errMsg.toLowerCase().includes("full") || errMsg.toLowerCase().includes("invalid"))) {
-            setErrors({ roomNumber: errMsg });
-          } else {
-            // Show more detailed error message for better debugging
-            Alert.alert("Registration Failed", errMsg);
-          }
+          setError(result.error || "Institution setup failed.");
+        } else {
+          Alert.alert(
+            "Institution created",
+            "Join code: " + result.institutionCode +
+              "\nGate staff invite: " + result.gatekeeperInviteCode +
+              "\n\nShare the join code with students. Give the staff invite only to gatekeepers."
+          );
         }
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const resetForm = () => {
-    setRegisterId("");
-    setPassword("");
-    setConfirmPassword("");
-    setName("");
-    setPhone("");
-    setRoomNumber("");
-    setHostelBlock("");
-    setGateNumber("");
-    setGateCode("");
-    setAdminCode("");
-    setStudentHostelCode("");
-    setErrors({});
-  };
-
-  const clearError = (field: string) => {
-    if (errors[field]) {
-      setErrors(prev => {
-        const newErrors = { ...prev };
-        delete newErrors[field];
-        return newErrors;
-      });
-    }
-  };
-
-  // Forgot Password - Verify Admin
-  const handleForgotPasswordVerify = async () => {
-    setForgotErrors({});
-    const newErrors: Record<string, string> = {};
-
-    if (forgotUserRole === "admin") {
-      if (!forgotRegisterId) newErrors.registerId = "Register Number / Staff ID is required";
-    } else {
-      if (!forgotRegisterId) newErrors.registerId = "Register Number is required";
-      if (!forgotStudentHostelCode) newErrors.studentHostelCode = "Unique Hostel Code is required";
-    }
-
-    if (Object.keys(newErrors).length > 0) {
-      setForgotErrors(newErrors);
       return;
     }
 
-    setForgotLoading(true);
-    try {
-      const response = await apiRequest('POST', '/auth/forgot-password/verify', {
-        role: forgotUserRole,
-        registerId: forgotRegisterId,
-        studentHostelCode: forgotUserRole === "student" ? forgotStudentHostelCode : undefined,
-        hostelBlock: forgotHostelBlock
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        setForgotErrors({ general: data.error || "Verification failed" });
-        return;
-      }
-
-      setResetToken(data.resetToken);
-      setForgotStep("reset");
-      const userType = forgotUserRole === "admin" ? "Admin" : "Student";
-      Alert.alert("Verified", `Welcome ${data.user.name}! Now please set your new password.`);
-    } catch (error: any) {
-      setForgotErrors({ general: error.message || "Network error" });
-    } finally {
-      setForgotLoading(false);
+    if (!institutionCode.trim()) {
+      setError("Enter your institution code.");
+      return;
     }
-  };
-
-  // Forgot Password - Reset Password
-  const handleForgotPasswordReset = async () => {
-    setForgotErrors({});
-    const newErrors: Record<string, string> = {};
-
-    if (!forgotPassword) newErrors.password = "New password is required";
-    if (!forgotConfirmPassword) newErrors.confirmPassword = "Confirm password is required";
-
-    if (forgotPassword && forgotPassword.length < 6) {
-      newErrors.password = "Password must be at least 6 characters";
-    }
-
-    if (forgotPassword && forgotConfirmPassword && forgotPassword !== forgotConfirmPassword) {
-      newErrors.confirmPassword = "Passwords do not match";
-    }
-
-    if (Object.keys(newErrors).length > 0) {
-      setForgotErrors(newErrors);
+    if (!registerId.trim() || !password) {
+      setError("Enter your account ID and password.");
       return;
     }
 
-    setForgotLoading(true);
+    setLoading(true);
     try {
-      const response = await apiRequest('POST', '/auth/forgot-password/reset', {
-        resetToken,
-        newPassword: forgotPassword
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        setForgotErrors({ general: data.error || "Password reset failed" });
+      if (mode === "login") {
+        const result = await login(
+          registerId.trim(),
+          password,
+          role,
+          institutionCode.trim().toUpperCase()
+        );
+        if (!result.success) setError(result.error || "Sign in failed.");
         return;
       }
 
-      Alert.alert("Success", data.message);
+      if (!name.trim()) {
+        setError("Enter your full name.");
+        return;
+      }
+      if (password.length < 8) {
+        setError("Use a password with at least 8 characters.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+      if (role === "gatekeeper" && !gateNumber.trim()) {
+        setError("Enter your assigned gate number.");
+        return;
+      }
+      if (role === "gatekeeper" && !gateCode.trim()) {
+        setError("Ask your administrator for the gate staff invite code.");
+        return;
+      }
 
-      // Reset forgot password state
-      setShowForgotModal(false);
-      setForgotStep("verify");
-      setForgotUserRole("student");
-      setForgotRegisterId("");
-      setForgotStudentHostelCode("");
-      setForgotHostelBlock("");
-      setForgotPassword("");
-      setForgotConfirmPassword("");
-      setResetToken("");
-      setForgotErrors({});
-    } catch (error: any) {
-      setForgotErrors({ general: error.message || "Network error" });
+      const result = await register({
+        institutionCode: institutionCode.trim().toUpperCase(),
+        registerId: registerId.trim(),
+        password,
+        name: name.trim(),
+        phone: phone.trim() || undefined,
+        role,
+        roomNumber: role === "student" ? roomNumber.trim() || undefined : undefined,
+        hostelBlock:
+          role === "student" ? hostelBlock.trim() || undefined : undefined,
+        gateNumber: role === "gatekeeper" ? Number(gateNumber) : undefined,
+        gateCode: role === "gatekeeper" ? gateCode.trim() : undefined,
+      });
+      if (!result.success) setError(result.error || "Account creation failed.");
     } finally {
-      setForgotLoading(false);
+      setLoading(false);
     }
   };
 
-  const closeForgotModal = () => {
-    setShowForgotModal(false);
+  const openForgot = () => {
+    setForgotCode(institutionCode.trim());
+    setForgotId(registerId.trim());
+    setForgotRole(role);
+    setForgotError("");
     setForgotStep("verify");
-    setForgotUserRole("student");
-    setForgotRegisterId("");
-    setForgotStudentHostelCode("");
-    setForgotHostelBlock("");
-    setForgotPassword("");
-    setForgotConfirmPassword("");
-    setResetToken("");
-    setForgotErrors({});
+    setShowForgot(true);
   };
 
-  const hasActiveModal = showHostelModal || showForgotModal;
+  const verifyForgotAccount = async () => {
+    setForgotError("");
+    if (!forgotCode.trim() || !forgotId.trim()) {
+      setForgotError("Enter your institution code and account ID.");
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const response = await apiRequest("POST", "/auth/forgot-password/verify", {
+        institutionCode: forgotCode.trim().toUpperCase(),
+        registerId: forgotId.trim(),
+        role: forgotRole,
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setForgotError(data.error || "Account verification failed.");
+      } else {
+        setResetToken(data.resetToken);
+        setForgotStep("reset");
+      }
+    } catch {
+      setForgotError("Could not reach the server. Try again.");
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const resetForgotPassword = async () => {
+    setForgotError("");
+    if (newPassword.length < 8) {
+      setForgotError("Use a password with at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setForgotError("Passwords do not match.");
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const response = await apiRequest("POST", "/auth/forgot-password/reset", {
+        resetToken,
+        newPassword,
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setForgotError(data.error || "Password reset failed.");
+      } else {
+        setShowForgot(false);
+        Alert.alert("Password updated", "Sign in with your new password.");
+      }
+    } catch {
+      setForgotError("Could not reach the server. Try again.");
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const isSetup = mode === "setup";
+  const isAdminJoin = mode === "register" && role === "admin";
 
   return (
     <LinearGradient
-      colors={[Colors.primary.main, Colors.primary.pressed]}
-      style={styles.container}
+      colors={["#102A43", "#164E63", "#155E75"]}
+      style={styles.root}
     >
-      <FloatingBackground primaryColor="#FFFFFF" secondaryColor="#FFFFFF" />
-
+      <FloatingBackground primaryColor="#FFFFFF" secondaryColor="#93C5FD" />
       <KeyboardAwareScrollViewCompat
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingTop: insets.top + Spacing.xxl, paddingBottom: insets.bottom + Spacing.xxl },
+          { paddingTop: insets.top + Spacing.xl, paddingBottom: insets.bottom + Spacing.xl },
         ]}
-        showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        importantForAccessibility={hasActiveModal ? "no-hide-descendants" : "auto"}
+        showsVerticalScrollIndicator={false}
       >
-        <Animated.View entering={FadeInDown.delay(200).springify()} style={styles.logoContainer}>
-          <Animated.View style={[styles.logoCircle, logoAnimatedStyle]}>
-            <Feather name="home" size={48} color={Colors.primary.main} />
-          </Animated.View>
-          <ThemedText type="h1" style={styles.appName}>HostelEase</ThemedText>
-          <ThemedText type="body" style={styles.tagline}>Your hostel, simplified</ThemedText>
-        </Animated.View>
-
-        <Animated.View entering={FadeInUp.delay(400).springify()} style={styles.formContainer}>
-          <View style={styles.roleToggle}>
-            <Pressable
-              style={[styles.roleButton, role === "student" && styles.roleButtonActive]}
-              onPress={() => setRole("student")}
-            >
-              <Feather name="user" size={18} color={role === "student" ? "#FFFFFF" : Colors.primary.main} />
-              <ThemedText
-                type="bodySmall"
-                style={[styles.roleText, role === "student" && styles.roleTextActive]}
-              >
-                Student
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.roleButton, role === "admin" && styles.roleButtonActive]}
-              onPress={() => setRole("admin")}
-            >
-              <Feather name="shield" size={18} color={role === "admin" ? "#FFFFFF" : Colors.primary.main} />
-              <ThemedText
-                type="bodySmall"
-                style={[styles.roleText, role === "admin" && styles.roleTextActive]}
-              >
-                Admin
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.roleButton, role === "gatekeeper" && styles.roleButtonActive]}
-              onPress={() => setRole("gatekeeper")}
-            >
-              <Feather name="lock" size={18} color={role === "gatekeeper" ? "#FFFFFF" : Colors.primary.main} />
-              <ThemedText
-                type="bodySmall"
-                style={[styles.roleText, role === "gatekeeper" && styles.roleTextActive]}
-              >
-                Gatekeeper
-              </ThemedText>
-            </Pressable>
+        <View style={styles.brand}>
+          <View style={styles.brandIcon}>
+            <Feather name="layers" size={28} color="#0F766E" />
           </View>
+          <ThemedText type="h1" style={styles.brandTitle}>HostelEase</ThemedText>
+          <ThemedText type="body" style={styles.brandTagline}>
+            Campus operations, made simple.
+          </ThemedText>
+        </View>
 
-          {errors.role ? (
-            <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-              {errors.role}
-            </ThemedText>
-          ) : null}
+        <View style={styles.card}>
+          {!isSetup && !isAdminJoin && (
+            <View style={styles.rolePicker}>
+              {ROLES.map((item) => (
+                <Pressable
+                  key={item.value}
+                  onPress={() => {
+                    setRole(item.value);
+                    clearError();
+                  }}
+                  style={[
+                    styles.roleOption,
+                    role === item.value && styles.roleOptionActive,
+                  ]}
+                >
+                  <Feather
+                    name={item.icon as any}
+                    size={16}
+                    color={role === item.value ? "#FFFFFF" : "#52606D"}
+                  />
+                  <ThemedText
+                    type="caption"
+                    style={[
+                      styles.roleLabel,
+                      role === item.value && styles.roleLabelActive,
+                    ]}
+                  >
+                    {item.label}
+                  </ThemedText>
+                </Pressable>
+              ))}
+            </View>
+          )}
 
           <ThemedText type="h2" style={styles.formTitle}>
-            {mode === "login" ? "Welcome Back" : "Create Account"}
+            {isSetup
+              ? "Set up your institution"
+              : isAdminJoin
+                ? "Administrator account"
+                : mode === "login"
+                  ? "Welcome back"
+                  : "Join your institution"}
+          </ThemedText>
+          <ThemedText type="bodySmall" secondary style={styles.formSubtitle}>
+            {isSetup
+              ? "Create a workspace for your school, college, university, or hostel."
+              : isAdminJoin
+                ? "The first administrator creates the institution workspace."
+                : mode === "login"
+                  ? "Sign in to your institution workspace."
+                  : "Use the join code shared by your institution administrator."}
           </ThemedText>
 
-          {mode === "register" && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.name ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="user" size={20} color={errors.name ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Full Name"
-                  placeholderTextColor="#9CA3AF"
-                  value={name}
-                  onChangeText={(text) => {
-                    setName(text);
-                    clearError("name");
-                  }}
-                  autoCapitalize="words"
-                />
-              </View>
-              {errors.name && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.name}
-                </ThemedText>
+          {isAdminJoin ? (
+            <View style={styles.adminNote}>
+              <Feather name="info" size={19} color="#0F766E" />
+              <ThemedText type="bodySmall" style={styles.adminNoteText}>
+                Administrator accounts are created when an institution is set up.
+              </ThemedText>
+              <Button
+                onPress={openInstitutionSetup}
+                fullWidth
+                style={styles.submitButton}
+              >
+                Register your institution
+              </Button>
+            </View>
+          ) : (
+            <>
+              {isSetup ? (
+                <>
+                  <FormField
+                    label="Institution name"
+                    value={institutionName}
+                    onChangeText={setInstitutionName}
+                    placeholder="e.g. Sunrise Public School"
+                    icon="home"
+                  />
+                  <ThemedText type="caption" style={styles.fieldLabel}>Institution type</ThemedText>
+                  <View style={styles.typePicker}>
+                    {INSTITUTION_TYPES.map((item) => (
+                      <Pressable
+                        key={item.value}
+                        onPress={() => setInstitutionType(item.value)}
+                        style={[
+                          styles.typeChip,
+                          institutionType === item.value && styles.typeChipActive,
+                        ]}
+                      >
+                        <ThemedText
+                          type="caption"
+                          style={[
+                            styles.typeChipText,
+                            institutionType === item.value && styles.typeChipTextActive,
+                          ]}
+                        >
+                          {item.label}
+                        </ThemedText>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <FormField
+                    label="Location (optional)"
+                    value={institutionAddress}
+                    onChangeText={setInstitutionAddress}
+                    placeholder="City or campus address"
+                    icon="map-pin"
+                  />
+                  <FormField
+                    label="Contact email (optional)"
+                    value={contactEmail}
+                    onChangeText={setContactEmail}
+                    placeholder="office@example.edu"
+                    icon="mail"
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                  />
+                  <FormField
+                    label="Administrator name"
+                    value={name}
+                    onChangeText={setName}
+                    placeholder="Your full name"
+                    icon="user"
+                  />
+                  <FormField
+                    label="Administrator ID"
+                    value={registerId}
+                    onChangeText={setRegisterId}
+                    placeholder="Staff ID"
+                    icon="hash"
+                    autoCapitalize="none"
+                  />
+                  <FormField
+                    label="Phone (optional)"
+                    value={phone}
+                    onChangeText={setPhone}
+                    placeholder="Phone number"
+                    icon="phone"
+                    keyboardType="phone-pad"
+                  />
+                </>
+              ) : (
+                <>
+                  <FormField
+                    label="Institution code"
+                    value={institutionCode}
+                    onChangeText={(value) => {
+                      setInstitutionCode(value.toUpperCase());
+                      clearError();
+                    }}
+                    placeholder="Provided by your institution"
+                    icon="grid"
+                    autoCapitalize="characters"
+                  />
+                  {mode === "register" && (
+                    <FormField
+                      label="Full name"
+                      value={name}
+                      onChangeText={setName}
+                      placeholder="Your full name"
+                      icon="user"
+                    />
+                  )}
+                  <FormField
+                    label={role === "student" ? "Student ID" : role === "gatekeeper" ? "Gatekeeper ID" : "Staff ID"}
+                    value={registerId}
+                    onChangeText={setRegisterId}
+                    placeholder={role === "student" ? "Register number" : "Account ID"}
+                    icon="hash"
+                    autoCapitalize="none"
+                  />
+                  {mode === "register" && (
+                    <>
+                      <FormField
+                        label="Phone (optional)"
+                        value={phone}
+                        onChangeText={setPhone}
+                        placeholder="Phone number"
+                        icon="phone"
+                        keyboardType="phone-pad"
+                      />
+                      {role === "student" && (
+                        <>
+                          <FormField
+                            label="Campus or hostel block (optional)"
+                            value={hostelBlock}
+                            onChangeText={setHostelBlock}
+                            placeholder="Main Campus"
+                            icon="map-pin"
+                          />
+                          <FormField
+                            label="Room number (optional)"
+                            value={roomNumber}
+                            onChangeText={setRoomNumber}
+                            placeholder="Room number"
+                            icon="home"
+                            autoCapitalize="none"
+                          />
+                        </>
+                      )}
+                      {role === "gatekeeper" && (
+                        <>
+                          <FormField
+                            label="Assigned gate number"
+                            value={gateNumber}
+                            onChangeText={setGateNumber}
+                            placeholder="1 to 11"
+                            icon="grid"
+                            keyboardType="number-pad"
+                          />
+                          <FormField
+                            label="Gate staff invite code"
+                            value={gateCode}
+                            onChangeText={setGateCode}
+                            placeholder="Ask your administrator"
+                            icon="key"
+                            autoCapitalize="characters"
+                          />
+                        </>
+                      )}
+                    </>
+                  )}
+                </>
               )}
-            </Animated.View>
-          )}
 
-          <View style={{ marginBottom: Spacing.lg }}>
-            <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.registerId ? Colors.status.error : "#E5E7EB" }]}>
-              <Feather name="hash" size={20} color={errors.registerId ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-              <TextInput
-                style={[styles.input, { outlineStyle: 'none' } as any]}
-                placeholder={role === "student" ? "Register Number" : role === "gatekeeper" ? "Gatekeeper ID" : "Staff ID"}
-                placeholderTextColor="#9CA3AF"
-                value={registerId}
-                onChangeText={(text) => {
-                  setRegisterId(text);
-                  clearError("registerId");
-                }}
+              <FormField
+                label={isSetup ? "Administrator password" : "Password"}
+                value={password}
+                onChangeText={setPassword}
+                placeholder="At least 8 characters"
+                icon="lock"
+                secureTextEntry
                 autoCapitalize="none"
               />
-            </View>
-            {errors.registerId && (
-              <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                {errors.registerId}
-              </ThemedText>
-            )}
-          </View>
-
-          {mode === "register" && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.phone ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="phone" size={20} color={errors.phone ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { outlineStyle: 'none' } as any]}
-                  placeholder="Phone Number (Optional)"
-                  placeholderTextColor="#9CA3AF"
-                  value={phone}
-                  onChangeText={(text) => {
-                    setPhone(text);
-                    clearError("phone");
-                  }}
-                  keyboardType="phone-pad"
+              {(mode === "register" || isSetup) && (
+                <FormField
+                  label="Confirm password"
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  placeholder="Enter password again"
+                  icon="lock"
+                  secureTextEntry
+                  autoCapitalize="none"
                 />
-              </View>
-              {errors.phone && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.phone}
-                </ThemedText>
               )}
-            </Animated.View>
-          )}
 
-          {/* Hostel Block Selection - Visible ONLY in Register */}
-          {mode === 'register' && role !== 'gatekeeper' && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.hostelBlock ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="map-pin" size={20} color={errors.hostelBlock ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <Pressable
-                  style={[styles.input, { justifyContent: 'center' }]}
-                  onPress={() => setShowHostelModal(true)}
-                >
-                  <ThemedText style={{ color: hostelBlock ? "#000000" : "#9CA3AF" }}>
-                    {hostelBlock || "Select Hostel Block"}
-                  </ThemedText>
+              {mode === "login" && (
+                <Pressable onPress={openForgot} style={styles.forgotLink}>
+                  <ThemedText type="caption" style={styles.linkText}>Forgot password?</ThemedText>
                 </Pressable>
-                <Feather name="chevron-down" size={20} color="#9CA3AF" style={{ marginRight: Spacing.md }} />
-              </View>
-              {errors.hostelBlock && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.hostelBlock}
-                </ThemedText>
               )}
-            </Animated.View>
+              {error ? (
+                <View style={styles.errorBox}>
+                  <Feather name="alert-circle" size={17} color="#B42318" />
+                  <ThemedText type="caption" style={styles.errorText}>{error}</ThemedText>
+                </View>
+              ) : null}
+
+              <Button onPress={handleSubmit} loading={loading} fullWidth style={styles.submitButton}>
+                {isSetup
+                  ? "Create institution and admin account"
+                  : mode === "login"
+                    ? "Sign in"
+                    : "Create account"}
+              </Button>
+              {mode === "login" && (
+                <View style={styles.demoSignIn}>
+                  <ThemedText type="caption" secondary>
+                    Explore the sample workspace with demo data.
+                  </ThemedText>
+                  <Button
+                    onPress={handleDemoSignIn}
+                    loading={loading}
+                    fullWidth
+                    variant="outline"
+                    accessibilityLabel={`Automatically sign in to the demo as ${role}`}
+                    style={styles.demoButton}
+                  >
+                    <Feather name="play-circle" size={17} color="#0F766E" />
+                    {`  Try demo as ${ROLES.find((item) => item.value === role)?.label || "Student"}`}
+                  </Button>
+                </View>
+              )}
+            </>
           )}
 
-          {/* Admin Unique Code Input - Only show for Admin */}
-          {mode === "register" && role === "admin" && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.adminCode ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="shield" size={20} color={errors.adminCode ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { outlineStyle: 'none' } as any]}
-                  placeholder="Unique Hostel Code"
-                  placeholderTextColor="#9CA3AF"
-                  value={adminCode}
-                  onChangeText={(text) => {
-                    setAdminCode(text);
-                    clearError("adminCode");
-                  }}
-                  autoCapitalize="none"
-                />
-              </View>
-              {errors.adminCode && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.adminCode}
-                </ThemedText>
-              )}
-            </Animated.View>
-          )}
-
-          {mode === "register" && role === "gatekeeper" && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.gateNumber ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="grid" size={20} color={errors.gateNumber ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { outlineStyle: 'none' } as any]}
-                  placeholder="Gate Number (1-11)"
-                  placeholderTextColor="#9CA3AF"
-                  keyboardType="number-pad"
-                  value={gateNumber}
-                  onChangeText={(text) => {
-                    setGateNumber(text);
-                    clearError("gateNumber");
-                  }}
-                />
-              </View>
-              {errors.gateNumber && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.gateNumber}
-                </ThemedText>
-              )}
-            </Animated.View>
-          )}
-
-          {mode === "register" && role === "gatekeeper" && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.gateCode ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="key" size={20} color={errors.gateCode ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { outlineStyle: 'none' } as any]}
-                  placeholder="Gate Code"
-                  placeholderTextColor="#9CA3AF"
-                  value={gateCode}
-                  onChangeText={(text) => {
-                    setGateCode(text);
-                    clearError("gateCode");
-                  }}
-                  autoCapitalize="none"
-                />
-              </View>
-              {errors.gateCode && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.gateCode}
-                </ThemedText>
-              )}
-            </Animated.View>
-          )}
-
-          {/* Student Unique Code Input - Only show for Student */}
-          {mode === "register" && role === "student" && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.studentHostelCode ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="shield" size={20} color={errors.studentHostelCode ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { outlineStyle: 'none' } as any]}
-                  placeholder="Unique Hostel Code"
-                  placeholderTextColor="#9CA3AF"
-                  value={studentHostelCode}
-                  onChangeText={(text) => {
-                    setStudentHostelCode(text);
-                    clearError("studentHostelCode");
-                  }}
-                  autoCapitalize="none"
-                />
-              </View>
-              {errors.studentHostelCode && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.studentHostelCode}
-                </ThemedText>
-              )}
-            </Animated.View>
-          )}
-
-          {mode === "register" && role === "student" && (
-            <Animated.View entering={FadeInDown} style={{ marginBottom: Spacing.lg }}>
-              <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.roomNumber ? Colors.status.error : "#E5E7EB" }]}>
-                <Feather name="home" size={20} color={errors.roomNumber ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { outlineStyle: 'none' } as any]}
-                  placeholder="Room Number"
-                  placeholderTextColor="#9CA3AF"
-                  value={roomNumber}
-                  onChangeText={(text) => {
-                    setRoomNumber(text);
-                    clearError("roomNumber");
-                  }}
-                />
-              </View>
-              {errors.roomNumber && (
-                <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                  {errors.roomNumber}
-                </ThemedText>
-              )}
-            </Animated.View>
-          )}
-
-          <View style={{ marginBottom: Spacing.lg }}>
-            <View style={[styles.inputContainer, { marginBottom: 0, borderColor: errors.password ? Colors.status.error : "#E5E7EB" }]}>
-              <Feather name="lock" size={20} color={errors.password ? Colors.status.error : "#6B7280"} style={styles.inputIcon} />
-              <TextInput
-                style={[styles.input, { outlineStyle: 'none' } as any]}
-                placeholder="Password"
-                placeholderTextColor="#9CA3AF"
-                value={password}
-                onChangeText={(text) => {
-                  setPassword(text);
-                  clearError("password");
-                }}
-                secureTextEntry={!showPassword}
-              />
+          {!isAdminJoin && (
+            <View style={styles.modeSwitcher}>
+              <ThemedText type="bodySmall" secondary>
+                {isSetup
+                  ? "Already have an account?"
+                  : mode === "login"
+                    ? "New to your institution?"
+                    : "Already have an account?"}
+              </ThemedText>
               <Pressable
-                onPress={() => setShowPassword(!showPassword)}
-                style={styles.eyeIcon}
-                accessibilityRole="button"
-                accessibilityLabel={showPassword ? "Hide password" : "Show password"}
-                hitSlop={8}
-                android_ripple={{ color: "rgba(0,0,0,0.08)", borderless: true }}
+                onPress={() => {
+                  setMode(isSetup ? "login" : mode === "login" ? "register" : "login");
+                  setRole("student");
+                  clearError();
+                }}
               >
-                <Feather name={showPassword ? "eye" : "eye-off"} size={20} color="#6B7280" />
+                <ThemedText type="bodySmall" style={styles.linkText}>
+                  {isSetup || mode === "register" ? "Sign in" : "Join"}
+                </ThemedText>
               </Pressable>
             </View>
-            {errors.password && (
-              <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4, marginLeft: 4 }}>
-                {errors.password}
-              </ThemedText>
-            )}
-            {mode === "login" && (
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
-                <ThemedText type="caption" style={{ color: '#6B7280' }}>
-                  Trouble signing in?
-                </ThemedText>
-                <Pressable
-                  onPress={() => setShowForgotModal(true)}
-                  style={styles.forgotButton}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open forgot password dialog"
-                  hitSlop={8}
-                >
-                  <ThemedText type="caption" style={styles.forgotText}>
-                    Forgot Password?
-                  </ThemedText>
-                </Pressable>
-              </View>
-            )}
-          </View>
-
-          {mode === "register" && (
-            <Animated.View entering={FadeInDown} style={styles.inputContainer}>
-              <Feather name="lock" size={20} color="#6B7280" style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="Confirm Password"
-                placeholderTextColor="#9CA3AF"
-                value={confirmPassword}
-                onChangeText={setConfirmPassword}
-                secureTextEntry={!showPassword}
-              />
-            </Animated.View>
           )}
-
-          <Button
-            onPress={handleSubmit}
-            loading={isLoading}
-            fullWidth
-            style={styles.submitButton}
-          >
-            {mode === "login" ? "Sign In" : "Create Account"}
-          </Button>
-
-          {mode === "login" && (
-            <View style={styles.autoSignInSection}>
-              <View style={styles.divider}>
-                <View style={styles.dividerLine} />
-                <ThemedText type="caption" style={styles.dividerText}>Quick Login</ThemedText>
-                <View style={styles.dividerLine} />
-              </View>
-              <View style={styles.autoSignInRow}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.autoSignInBtn,
-                    { backgroundColor: pressed ? '#E8F5E9' : '#F0FFF4' },
-                    { borderColor: '#4CAF50' },
-                  ]}
-                  onPress={async () => {
-                    setRole("student");
-                    setRegisterId("STU001");
-                    setPassword("password123");
-                    await new Promise(r => setTimeout(r, 100));
-                    handleSubmit();
-                  }}
-                >
-                  <Feather name="user" size={14} color="#4CAF50" />
-                  <ThemedText type="caption" style={{ color: '#4CAF50', fontWeight: '600' }}>Student</ThemedText>
-                </Pressable>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.autoSignInBtn,
-                    { backgroundColor: pressed ? '#FFF3E0' : '#FFF8E1' },
-                    { borderColor: '#FF9800' },
-                  ]}
-                  onPress={async () => {
-                    setRole("admin");
-                    setRegisterId("ADM001");
-                    setPassword("password123");
-                    await new Promise(r => setTimeout(r, 100));
-                    handleSubmit();
-                  }}
-                >
-                  <Feather name="shield" size={14} color="#FF9800" />
-                  <ThemedText type="caption" style={{ color: '#FF9800', fontWeight: '600' }}>Admin</ThemedText>
-                </Pressable>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.autoSignInBtn,
-                    { backgroundColor: pressed ? '#E3F2FD' : '#EBF5FB' },
-                    { borderColor: '#2196F3' },
-                  ]}
-                  onPress={async () => {
-                    setRole("gatekeeper");
-                    setRegisterId("GTK001");
-                    setPassword("password123");
-                    await new Promise(r => setTimeout(r, 100));
-                    handleSubmit();
-                  }}
-                >
-                  <Feather name="lock" size={14} color="#2196F3" />
-                  <ThemedText type="caption" style={{ color: '#2196F3', fontWeight: '600' }}>Gate</ThemedText>
-                </Pressable>
-              </View>
-            </View>
-          )}
-
-          <View ref={registerSwitcherRef} style={styles.switchModeContainer}>
-            <ThemedText type="bodySmall" style={styles.switchModeText}>
-              {mode === "login" ? "Don't have an account?" : "Already have an account?"}
-            </ThemedText>
-            <Pressable
-              onPress={() => {
-                setMode(mode === "login" ? "register" : "login");
-                resetForm();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={mode === "login" ? "Switch to registration" : "Switch to sign in"}
-              hitSlop={8}
-            >
-              <ThemedText type="bodySmall" style={styles.switchModeLink}>
-                {mode === "login" ? "Register" : "Sign In"}
+          {!isSetup && !isAdminJoin && mode !== "login" && (
+            <Pressable onPress={openInstitutionSetup} style={styles.setupLink}>
+              <ThemedText type="caption" style={styles.linkText}>
+                Admin? Register your institution
               </ThemedText>
             </Pressable>
-          </View>
-        </Animated.View>
+          )}
+        </View>
 
-        {/* Feature Carousel */}
-        <Animated.View entering={FadeInRight.delay(600)} style={styles.carouselContainer}>
-          <ThemedText type="caption" style={styles.carouselTitle}>EXPLORE FEATURES</ThemedText>
-          <FlatList
-            horizontal
-            data={FEATURES}
-            keyExtractor={(item) => item.id.toString()}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.carouselList}
-            renderItem={({ item, index }) => (
-              <Animated.View
-                entering={FadeInRight.delay(800 + index * 100)}
-                style={[styles.featureCard, { backgroundColor: 'rgba(255,255,255,0.15)', borderColor: 'rgba(255,255,255,0.2)' }]}
-              >
-                <View style={[styles.featureIcon, { backgroundColor: item.color + '30' }]}>
-                  <Feather name={item.icon as any} size={20} color="#FFFFFF" />
-                </View>
-                <View>
-                  <ThemedText type="bodySmall" style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{item.title}</ThemedText>
-                  <ThemedText type="caption" style={{ color: 'rgba(255,255,255,0.8)' }}>{item.subtitle}</ThemedText>
-                </View>
-              </Animated.View>
-            )}
-          />
-        </Animated.View>
+        <View style={styles.footer}>
+          <ThemedText type="caption" style={styles.footerText}>
+            One secure workspace for students, administrators, and campus staff.
+          </ThemedText>
+        </View>
       </KeyboardAwareScrollViewCompat>
 
-      <LoadingOverlay
-        visible={isLoading}
-        message={mode === 'login' ? 'Signing you in...' : 'Creating account...'}
-        icon="home"
-        color={Colors.primary.main}
-      />
       <Modal
-        visible={showHostelModal}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowHostelModal(false)}
-        accessibilityViewIsModal={true}
+        visible={showForgot}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowForgot(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View ref={hostelModalRef} style={styles.modalContent}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <ThemedText type="h3">Select Hostel Block</ThemedText>
-              <Pressable
-                onPress={() => setShowHostelModal(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Close hostel selector"
-                hitSlop={10}
-                android_ripple={{ color: "rgba(0,0,0,0.08)", borderless: true }}
-              >
-                <Feather name="x" size={24} color="#000" />
+              <View>
+                <ThemedText type="h3">
+                  {forgotStep === "verify" ? "Reset your password" : "Choose a new password"}
+                </ThemedText>
+                <ThemedText type="caption" secondary>
+                  {forgotStep === "verify"
+                    ? "Verify your account in your institution."
+                    : "Use at least 8 characters."}
+                </ThemedText>
+              </View>
+              <Pressable onPress={() => setShowForgot(false)} accessibilityLabel="Close">
+                <Feather name="x" size={22} color="#52606D" />
               </Pressable>
             </View>
-            <FlatList
-              data={HOSTEL_BLOCKS}
-              keyExtractor={(item) => item}
-              renderItem={({ item }) => (
-                <Pressable
-                  style={styles.modalItem}
-                  onPress={() => {
-                    if (showForgotModal) {
-                      setForgotHostelBlock(item);
-                      if (forgotErrors.hostelBlock) setForgotErrors({ ...forgotErrors, hostelBlock: "" });
-                    } else {
-                      setHostelBlock(item);
-                      clearError("hostelBlock");
-                    }
-                    setShowHostelModal(false);
-                  }}
-                >
-                  <ThemedText type="body" style={styles.modalItemText}>{item}</ThemedText>
-                  {hostelBlock === item && <Feather name="check" size={20} color={Colors.primary.main} />}
-                </Pressable>
-              )}
-            />
-          </View>
-        </View>
-      </Modal>
-
-      {/* Forgot Password Modal */}
-      <Modal
-        visible={showForgotModal}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={closeForgotModal}
-        accessibilityViewIsModal={true}
-      >
-        <View style={[styles.modalOverlay, { zIndex: 1000 }]}>
-          <View ref={forgotModalRef} style={[styles.modalContent, { maxHeight: '85%', zIndex: 1000 }]}>
-            <View style={styles.modalHeader}>
-              <ThemedText type="h3">Reset Password</ThemedText>
-              <Pressable
-                onPress={closeForgotModal}
-                accessibilityRole="button"
-                accessibilityLabel="Close reset password"
-                hitSlop={10}
-                android_ripple={{ color: "rgba(0,0,0,0.08)", borderless: true }}
-              >
-                <Feather name="x" size={24} color="#000" />
-              </Pressable>
-            </View>
-
             {forgotStep === "verify" ? (
-              // Step 1: Verify User Identity
-              <KeyboardAwareScrollViewCompat contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.md }}>
-                <View style={{ backgroundColor: '#F0F4FF', padding: Spacing.md, borderRadius: BorderRadius.md, borderLeftWidth: 4, borderLeftColor: Colors.primary.main, marginBottom: Spacing.md }}>
-                  <ThemedText type="bodySmall" style={{ color: Colors.primary.main, fontWeight: '600' }}>
-                    🔐 Forgot Your Password?
-                  </ThemedText>
-                  <ThemedText type="caption" style={{ color: '#4B5563', marginTop: 4 }}>
-                    Select your role and verify your identity to reset your password.
-                  </ThemedText>
-                </View>
-
-                <ThemedText type="body" style={{ marginBottom: Spacing.md, fontWeight: '600', color: '#1F2937' }}>
-                  Who are you?
-                </ThemedText>
-
-                {/* Role Selection Buttons */}
-                <View style={{ flexDirection: 'row', gap: Spacing.md, marginBottom: Spacing.lg }}>
-                  <Pressable
-                    onPress={() => setForgotUserRole("admin")}
-                    style={[
-                      styles.roleButton,
-                      forgotUserRole === "admin" && styles.roleButtonActive
-                    ]}
-                  >
-                    <ThemedText type="bodySmall" style={{ color: forgotUserRole === "admin" ? "#fff" : "#000" }}>
-                      Admin
-                    </ThemedText>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setForgotUserRole("student")}
-                    style={[
-                      styles.roleButton,
-                      forgotUserRole === "student" && styles.roleButtonActive
-                    ]}
-                  >
-                    <ThemedText type="bodySmall" style={{ color: forgotUserRole === "student" ? "#fff" : "#000" }}>
-                      Student
-                    </ThemedText>
-                  </Pressable>
-                </View>
-
-                {/* Verification Instructions */}
-                <View style={{ backgroundColor: '#FFFBEB', padding: Spacing.md, borderRadius: BorderRadius.md, marginBottom: Spacing.md }}>
-                  {forgotUserRole === "admin" && (
-                    <ThemedText type="caption" style={{ color: '#92400E' }}>
-                      ℹ️ Enter your staff register number, Unique Hostel Code (provided during registration) and select your hostel block.
-                    </ThemedText>
-                  )}
-                  {forgotUserRole === "student" && (
-                    <ThemedText type="caption" style={{ color: '#92400E' }}>
-                      ℹ️ Enter your Register Number, Unique Hostel Code (provided during registration) and select your hostel block.
-                    </ThemedText>
-                  )}
-                </View>
-
-                {forgotErrors.general && (
-                  <View style={{ backgroundColor: '#FEE2E2', padding: Spacing.md, borderRadius: BorderRadius.sm }}>
-                    <ThemedText type="caption" style={{ color: Colors.status.error }}>
-                      {forgotErrors.general}
-                    </ThemedText>
-                  </View>
-                )}
-
-                {/* Admin: Register Number & Unique Hostel Code */}
-                {forgotUserRole === "admin" && (
-                  <View style={{ gap: Spacing.md }}>
-                    <View>
-                      <ThemedText type="bodySmall" secondary style={{ marginBottom: Spacing.xs }}>
-                        📋 Register Number / Staff ID
-                      </ThemedText>
-                      <View style={[styles.inputContainer, { borderColor: forgotErrors.registerId ? Colors.status.error : 'transparent' }]}>
-                        <Feather name="user" size={20} color="#6B7280" style={styles.inputIcon} />
-                        <TextInput
-                          style={styles.input}
-                          placeholder="Enter your staff ID"
-                          placeholderTextColor="#9CA3AF"
-                          value={forgotRegisterId}
-                          onChangeText={(text) => {
-                            setForgotRegisterId(text);
-                            if (forgotErrors.registerId) setForgotErrors({ ...forgotErrors, registerId: "" });
-                          }}
-                        />
-                      </View>
-                      {forgotErrors.registerId && (
-                        <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4 }}>
-                          {forgotErrors.registerId}
-                        </ThemedText>
-                      )}
-                    </View>
-
-                    <View>
-                      <ThemedText type="bodySmall" secondary style={{ marginBottom: Spacing.xs }}>
-                        🛡️ Unique Hostel Code
-                      </ThemedText>
-                      <View style={[styles.inputContainer, { borderColor: forgotErrors.studentHostelCode ? Colors.status.error : 'transparent' }]}>
-                        <Feather name="shield" size={20} color="#6B7280" style={styles.inputIcon} />
-                        <TextInput
-                          style={styles.input}
-                          placeholder="Enter your hostel code"
-                          placeholderTextColor="#9CA3AF"
-                          value={forgotStudentHostelCode}
-                          onChangeText={(text) => {
-                            setForgotStudentHostelCode(text);
-                            if (forgotErrors.studentHostelCode) setForgotErrors({ ...forgotErrors, studentHostelCode: "" });
-                          }}
-                          autoCapitalize="none"
-                        />
-                      </View>
-                      {forgotErrors.studentHostelCode && (
-                        <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4 }}>
-                          {forgotErrors.studentHostelCode}
-                        </ThemedText>
-                      )}
-                    </View>
-                  </View>
-                )}
-
-                {/* Student: Register Number & Unique Hostel Code */}
-                {forgotUserRole === "student" && (
-                  <View style={{ gap: Spacing.md }}>
-                    <View>
-                      <ThemedText type="bodySmall" secondary style={{ marginBottom: Spacing.xs }}>
-                        📋 Register Number
-                      </ThemedText>
-                      <View style={[styles.inputContainer, { borderColor: forgotErrors.registerId ? Colors.status.error : 'transparent' }]}>
-                        <Feather name="user" size={20} color="#6B7280" style={styles.inputIcon} />
-                        <TextInput
-                          style={styles.input}
-                          placeholder="Enter your Register Number"
-                          placeholderTextColor="#9CA3AF"
-                          value={forgotRegisterId}
-                          onChangeText={(text) => {
-                            setForgotRegisterId(text);
-                            if (forgotErrors.registerId) setForgotErrors({ ...forgotErrors, registerId: "" });
-                          }}
-                        />
-                      </View>
-                      {forgotErrors.registerId && (
-                        <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4 }}>
-                          {forgotErrors.registerId}
-                        </ThemedText>
-                      )}
-                    </View>
-
-                    <View>
-                      <ThemedText type="bodySmall" secondary style={{ marginBottom: Spacing.xs }}>
-                        🛡️ Unique Hostel Code
-                      </ThemedText>
-                      <View style={[styles.inputContainer, { borderColor: forgotErrors.studentHostelCode ? Colors.status.error : 'transparent' }]}>
-                        <Feather name="shield" size={20} color="#6B7280" style={styles.inputIcon} />
-                        <TextInput
-                          style={styles.input}
-                          placeholder="Enter your hostel code"
-                          placeholderTextColor="#9CA3AF"
-                          value={forgotStudentHostelCode}
-                          onChangeText={(text) => {
-                            setForgotStudentHostelCode(text);
-                            if (forgotErrors.studentHostelCode) setForgotErrors({ ...forgotErrors, studentHostelCode: "" });
-                          }}
-                          autoCapitalize="none"
-                        />
-                      </View>
-                      {forgotErrors.studentHostelCode && (
-                        <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4 }}>
-                          {forgotErrors.studentHostelCode}
-                        </ThemedText>
-                      )}
-                    </View>
-                  </View>
-                )}
-
-                {/* All hostel blocks are now identified automatically based on ID or Code */}
-
-                <Button
-                  onPress={handleForgotPasswordVerify}
-                  loading={forgotLoading}
-                  fullWidth
-                  style={{ marginTop: Spacing.lg }}
-                >
-                  Verify & Continue
-                </Button>
-              </KeyboardAwareScrollViewCompat>
-            ) : (
-              // Step 2: Reset Password
-              <KeyboardAwareScrollViewCompat contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.md }}>
-                <ThemedText type="body" style={{ marginBottom: Spacing.sm }}>
-                  Enter your new password below.
-                </ThemedText>
-
-                {forgotErrors.general && (
-                  <View style={{ backgroundColor: '#FEE2E2', padding: Spacing.md, borderRadius: BorderRadius.sm }}>
-                    <ThemedText type="caption" style={{ color: Colors.status.error }}>
-                      {forgotErrors.general}
-                    </ThemedText>
-                  </View>
-                )}
-
-                {/* New Password */}
-                <View>
-                  <ThemedText type="bodySmall" secondary style={{ marginBottom: Spacing.xs }}>
-                    New Password
-                  </ThemedText>
-                  <View style={[styles.inputContainer, { borderColor: forgotErrors.password ? Colors.status.error : 'transparent' }]}>
-                    <Feather name="lock" size={20} color="#6B7280" style={styles.inputIcon} />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Enter new password"
-                      placeholderTextColor="#9CA3AF"
-                      secureTextEntry={!showForgotPassword}
-                      value={forgotPassword}
-                      onChangeText={setForgotPassword}
-                    />
+              <>
+                <FormField
+                  label="Institution code"
+                  value={forgotCode}
+                  onChangeText={setForgotCode}
+                  placeholder="Institution code"
+                  icon="grid"
+                  autoCapitalize="characters"
+                />
+                <FormField
+                  label="Account ID"
+                  value={forgotId}
+                  onChangeText={setForgotId}
+                  placeholder="Student or staff ID"
+                  icon="hash"
+                  autoCapitalize="none"
+                />
+                <View style={styles.forgotRoleRow}>
+                  {ROLES.map((item) => (
                     <Pressable
-                      onPress={() => setShowForgotPassword(!showForgotPassword)}
-                      accessibilityRole="button"
-                      accessibilityLabel={showForgotPassword ? "Hide new password" : "Show new password"}
-                      hitSlop={8}
+                      key={item.value}
+                      onPress={() => setForgotRole(item.value)}
+                      style={[
+                        styles.forgotRole,
+                        forgotRole === item.value && styles.forgotRoleActive,
+                      ]}
                     >
-                      <Feather name={showForgotPassword ? "eye" : "eye-off"} size={20} color="#6B7280" />
+                      <ThemedText
+                        type="caption"
+                        style={[
+                          styles.forgotRoleText,
+                          forgotRole === item.value && styles.forgotRoleTextActive,
+                        ]}
+                      >
+                        {item.label}
+                      </ThemedText>
                     </Pressable>
-                  </View>
-                  {forgotErrors.password && (
-                    <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4 }}>
-                      {forgotErrors.password}
-                    </ThemedText>
-                  )}
+                  ))}
                 </View>
-
-                {/* Confirm Password */}
-                <View>
-                  <ThemedText type="bodySmall" secondary style={{ marginBottom: Spacing.xs }}>
-                    Confirm Password
-                  </ThemedText>
-                  <View style={[styles.inputContainer, { borderColor: forgotErrors.confirmPassword ? Colors.status.error : 'transparent' }]}>
-                    <Feather name="lock" size={20} color="#6B7280" style={styles.inputIcon} />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Confirm password"
-                      placeholderTextColor="#9CA3AF"
-                      secureTextEntry={!showForgotPassword}
-                      value={forgotConfirmPassword}
-                      onChangeText={setForgotConfirmPassword}
-                    />
-                  </View>
-                  {forgotErrors.confirmPassword && (
-                    <ThemedText type="caption" style={{ color: Colors.status.error, marginTop: 4 }}>
-                      {forgotErrors.confirmPassword}
-                    </ThemedText>
-                  )}
-                </View>
-
-                <Button
-                  onPress={handleForgotPasswordReset}
-                  loading={forgotLoading}
-                  fullWidth
-                  style={{ marginTop: Spacing.lg }}
-                >
-                  Reset Password
-                </Button>
-
-                <Pressable
-                  onPress={() => setForgotStep("verify")}
-                  style={{ alignItems: 'center', marginTop: Spacing.md }}
-                >
-                  <ThemedText type="caption" style={{ color: Colors.primary.main }}>
-                    Back to verification
-                  </ThemedText>
-                </Pressable>
-              </KeyboardAwareScrollViewCompat>
+              </>
+            ) : (
+              <>
+                <FormField
+                  label="New password"
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  placeholder="At least 8 characters"
+                  icon="lock"
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+                <FormField
+                  label="Confirm new password"
+                  value={confirmNewPassword}
+                  onChangeText={setConfirmNewPassword}
+                  placeholder="Enter password again"
+                  icon="lock"
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+              </>
             )}
+            {forgotError ? (
+              <View style={styles.errorBox}>
+                <Feather name="alert-circle" size={17} color="#B42318" />
+                <ThemedText type="caption" style={styles.errorText}>{forgotError}</ThemedText>
+              </View>
+            ) : null}
+            <Button
+              onPress={forgotStep === "verify" ? verifyForgotAccount : resetForgotPassword}
+              loading={forgotLoading}
+              fullWidth
+              style={styles.submitButton}
+            >
+              {forgotStep === "verify" ? "Verify account" : "Update password"}
+            </Button>
           </View>
         </View>
       </Modal>
@@ -1169,225 +781,162 @@ export default function AuthScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  root: { flex: 1 },
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: Spacing.xl,
-  },
-  logoContainer: {
     alignItems: "center",
-    marginBottom: Spacing.xxl,
+    paddingHorizontal: Spacing.lg,
   },
-  logoCircle: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: "#FFFFFF",
+  brand: { alignItems: "center", marginBottom: Spacing.xl },
+  brandIcon: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
-    marginBottom: Spacing.lg,
-    ...Shadows.fab, // Added shadow for premium feel
-  },
-  appName: {
-    color: "#FFFFFF",
-    marginBottom: Spacing.xs,
-  },
-  tagline: {
-    color: "rgba(255, 255, 255, 0.8)",
-  },
-  formContainer: {
     backgroundColor: "#FFFFFF",
-    borderRadius: BorderRadius.lg,
+    marginBottom: Spacing.sm,
+  },
+  brandTitle: { color: "#FFFFFF", fontWeight: "800" },
+  brandTagline: { color: "rgba(255,255,255,0.82)", marginTop: 4 },
+  card: {
+    width: "100%",
+    maxWidth: 520,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
     padding: Spacing.xl,
-    ...Shadows.modal, // Deeper shadow like Admin dashboard modality
+    shadowColor: "#061A2C",
+    shadowOpacity: 0.2,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 8,
   },
-  roleToggle: {
+  rolePicker: {
     flexDirection: "row",
+    backgroundColor: "#F1F5F8",
+    padding: 5,
+    borderRadius: 15,
     marginBottom: Spacing.xl,
-    gap: Spacing.sm,
   },
-  roleButton: {
+  roleOption: {
     flex: 1,
-    flexDirection: "row",
+    minHeight: 42,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: Spacing.md,
-    borderRadius: BorderRadius.md, // Softer corners
-    borderWidth: 1,
-    borderColor: Colors.primary.main,
-    gap: Spacing.sm,
+    flexDirection: "row",
+    gap: 6,
   },
-  roleButtonActive: {
-    backgroundColor: Colors.primary.main,
-  },
-  roleText: {
-    color: Colors.primary.main,
-  },
-  roleTextActive: {
-    color: "#FFFFFF",
-  },
-  formTitle: {
-    color: "#111827",
-    marginBottom: Spacing.xl,
-    textAlign: "center",
-  },
-  inputContainer: {
+  roleOptionActive: { backgroundColor: "#0F766E" },
+  roleLabel: { color: "#52606D", fontWeight: "600" },
+  roleLabelActive: { color: "#FFFFFF" },
+  formTitle: { color: "#102A43", marginBottom: 4 },
+  formSubtitle: { marginBottom: Spacing.lg, lineHeight: 20 },
+  field: { marginBottom: Spacing.md },
+  fieldLabel: { color: "#52606D", fontWeight: "700", marginBottom: 6 },
+  inputShell: {
+    minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F9FAFB",
-    borderRadius: BorderRadius.md, // Rounded like admin cards
+    borderRadius: 13,
     borderWidth: 1,
-    borderColor: "#E5E7EB",
-    marginBottom: Spacing.lg,
-    height: Spacing.inputHeight,
+    borderColor: "#D9E2EC",
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 14,
   },
-  inputIcon: {
-    marginLeft: Spacing.lg,
-  },
+  fieldIcon: { marginRight: 10 },
   input: {
     flex: 1,
-    paddingHorizontal: Spacing.md,
-    fontSize: Typography.body.fontSize,
-    color: "#111827",
+    minWidth: 0,
+    color: "#102A43",
+    fontSize: 15,
+    paddingVertical: 12,
+    outlineStyle: "none",
+  } as any,
+  typePicker: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginBottom: Spacing.md,
   },
-  eyeIcon: {
-    padding: Spacing.md,
+  typeChip: {
+    borderWidth: 1,
+    borderColor: "#D9E2EC",
+    borderRadius: 99,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: "#FFFFFF",
   },
-  submitButton: {
+  typeChipActive: { borderColor: "#0F766E", backgroundColor: "#E6FFFA" },
+  typeChipText: { color: "#52606D", fontWeight: "600" },
+  typeChipTextActive: { color: "#0F766E" },
+  adminNote: {
+    gap: Spacing.md,
+    backgroundColor: "#F0FDFA",
+    borderRadius: 16,
+    padding: Spacing.lg,
     marginTop: Spacing.sm,
-    borderRadius: BorderRadius.md,
-    ...Shadows.card,
   },
-  switchModeContainer: {
+  adminNoteText: { color: "#334E68", lineHeight: 21 },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    borderRadius: 12,
+    backgroundColor: "#FEF3F2",
+    padding: 12,
+    marginTop: Spacing.xs,
+  },
+  errorText: { flex: 1, color: "#B42318", lineHeight: 19 },
+  submitButton: { marginTop: Spacing.md, borderRadius: 13 },
+  demoSignIn: { marginTop: Spacing.lg, gap: Spacing.xs },
+  demoButton: { borderRadius: 13, borderColor: "#0F766E" },
+  forgotLink: { alignSelf: "flex-end", paddingVertical: Spacing.xs },
+  modeSwitcher: {
     flexDirection: "row",
     justifyContent: "center",
-    marginTop: Spacing.xl,
-    gap: Spacing.xs,
+    alignItems: "center",
+    gap: 8,
+    marginTop: Spacing.lg,
   },
-  switchModeText: {
-    color: "#6B7280",
+  linkText: { color: "#0F766E", fontWeight: "700" },
+  setupLink: { alignSelf: "center", paddingTop: Spacing.md },
+  footer: {
+    maxWidth: 420,
+    alignItems: "center",
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.md,
   },
-  switchModeLink: {
-    color: Colors.primary.main,
-    fontWeight: "600",
-  },
-  modalOverlay: {
+  footerText: { color: "rgba(255,255,255,0.76)", textAlign: "center", lineHeight: 19 },
+  modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
-    justifyContent: "flex-end",
+    backgroundColor: "rgba(7, 24, 39, 0.58)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: Spacing.lg,
   },
-  modalContent: {
-    backgroundColor: "#FFF",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    maxHeight: "60%",
-    ...Shadows.modal,
+  modalCard: {
+    width: "100%",
+    maxWidth: 480,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 22,
+    padding: Spacing.xl,
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-    paddingBottom: 10,
+    marginBottom: Spacing.lg,
   },
-  modalItem: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: "#f0f0f0",
-  },
-  modalItemText: {
-    color: "#000000",
-  },
-  // New Styles
-  carouselContainer: {
-    marginTop: Spacing.xxl,
-    paddingBottom: Spacing.lg,
-  },
-  carouselTitle: {
-    color: 'rgba(255,255,255,0.6)',
-    letterSpacing: 1.5,
-    fontWeight: 'bold',
-    textAlign: 'center',
-    marginBottom: Spacing.md,
-  },
-  carouselList: {
-    paddingHorizontal: Spacing.xs,
-    gap: Spacing.md,
-  },
-  featureCard: {
-    width: 220,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    gap: Spacing.md,
-  },
-  featureIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingOverlay: {
+  forgotRoleRow: { flexDirection: "row", gap: 8, marginBottom: Spacing.md },
+  forgotRole: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.7)',
-  },
-  loadingCircle: {
-    backgroundColor: '#FFFFFF',
-    padding: 30,
-    borderRadius: 24,
-    alignItems: 'center',
-    ...Shadows.modal,
-    gap: 10,
-  },
-  autoSignInSection: {
-    marginTop: Spacing.lg,
-  },
-  divider: {
-    flexDirection: "row",
     alignItems: "center",
-    marginBottom: Spacing.md,
+    borderRadius: 10,
+    backgroundColor: "#F1F5F8",
+    paddingVertical: 10,
   },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: "#E5E7EB",
-  },
-  dividerText: {
-    color: "#9CA3AF",
-    marginHorizontal: Spacing.md,
-  },
-  autoSignInRow: {
-    flexDirection: "row",
-    gap: Spacing.sm,
-  },
-  autoSignInBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingVertical: Spacing.sm,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-  },
-  forgotButton: {
-    padding: Spacing.xs,
-  },
-  forgotText: {
-    color: Colors.primary.main,
-    fontWeight: '600',
-  },
+  forgotRoleActive: { backgroundColor: "#0F766E" },
+  forgotRoleText: { color: "#52606D", fontWeight: "600" },
+  forgotRoleTextActive: { color: "#FFFFFF" },
 });

@@ -5,31 +5,34 @@ import { authMiddleware } from '../middleware/auth';
 
 const router = express.Router();
 
-// Get all rooms (Scoped by Block)
+// Students see their block by default; admins see all rooms in their institution.
 router.get('/', authMiddleware, async (req: any, res) => {
   try {
-    // Allow overriding hostelBlock via query for multi-hostel management
-    const hostelBlock = (req.query.hostelBlock as string) || req.user.hostelBlock;
+    const requestedBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : '';
+    const hostelBlock = requestedBlock || (req.user.role?.toLowerCase() === 'admin' ? undefined : req.user.hostelBlock);
 
-    if (!hostelBlock) {
+    if (!hostelBlock && req.user.role?.toLowerCase() !== 'admin') {
       return res.status(400).json({ error: 'Hostel block is required' });
     }
 
-    const rooms = await Room.find({
-      hostelBlock: { $regex: new RegExp(`^${hostelBlock.trim()}$`, 'i') }
-    }).lean();
+    const roomQuery = hostelBlock
+      ? { hostelBlock: { $regex: new RegExp(`^${hostelBlock}$`, 'i') } }
+      : {};
+    const rooms = await Room.find(roomQuery).lean();
 
+    const userMatch = hostelBlock
+      ? { hostelBlock: { $regex: new RegExp(`^${hostelBlock}$`, 'i') } }
+      : {};
     const roomOccupancy = await User.aggregate([
-      { $match: { hostelBlock: { $regex: new RegExp(`^${hostelBlock.trim()}$`, 'i') } } },
-      { $project: { roomNumber: { $toLower: { $trim: { input: "$roomNumber" } } } } },
-      { $group: { _id: "$roomNumber", count: { $sum: 1 } } }
+      { $match: userMatch },
+      { $group: { _id: { hostelBlock: { $toLower: { $trim: { input: '$hostelBlock' } } }, roomNumber: { $toLower: { $trim: { input: '$roomNumber' } } } }, count: { $sum: 1 } } }
     ]);
 
-    const occupancyMap = new Map(roomOccupancy.map(r => [r._id, r.count]));
+    const occupancyMap = new Map(roomOccupancy.map(r => [`${r._id.hostelBlock}|${r._id.roomNumber}`, r.count]));
 
     const roomsWithOccupancy = rooms.map((room: any) => ({
       ...room,
-      currentOccupancy: occupancyMap.get(room.roomNumber.toLowerCase()) || 0
+      currentOccupancy: occupancyMap.get(`${room.hostelBlock.trim().toLowerCase()}|${room.roomNumber.trim().toLowerCase()}`) || 0
     }));
 
     res.json(roomsWithOccupancy);
@@ -43,16 +46,16 @@ router.get('/', authMiddleware, async (req: any, res) => {
 router.get('/block/:block', authMiddleware, async (req: any, res) => {
   try {
     const { block } = req.params;
-    // Allow overriding hostelBlock via query
-    const hostelBlock = (req.query.hostelBlock as string) || req.user.hostelBlock;
+    const requestedBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : '';
+    const hostelBlock = requestedBlock || (req.user.role?.toLowerCase() === 'admin' ? undefined : req.user.hostelBlock);
 
-    if (!hostelBlock) {
+    if (!hostelBlock && req.user.role?.toLowerCase() !== 'admin') {
       return res.status(400).json({ error: 'Hostel block is required' });
     }
 
-    const query: any = {
-      hostelBlock: { $regex: new RegExp(`^${hostelBlock.trim()}$`, 'i') }
-    };
+    const query: any = hostelBlock
+      ? { hostelBlock: { $regex: new RegExp(`^${hostelBlock}$`, 'i') } }
+      : {};
 
     if (block) {
       const blockStr = block.toString().toUpperCase();
@@ -75,17 +78,19 @@ router.get('/block/:block', authMiddleware, async (req: any, res) => {
     }
 
     // Use aggregation to get counts per room (count all users - students and admins)
+    const userMatch = hostelBlock
+      ? { hostelBlock: { $regex: new RegExp(`^${hostelBlock}$`, 'i') } }
+      : {};
     const roomOccupancy = await User.aggregate([
-      { $match: { hostelBlock: { $regex: new RegExp(`^${hostelBlock.trim()}$`, 'i') } } },
-      { $project: { roomNumber: { $toLower: { $trim: { input: "$roomNumber" } } } } },
-      { $group: { _id: "$roomNumber", count: { $sum: 1 } } }
+      { $match: userMatch },
+      { $group: { _id: { hostelBlock: { $toLower: { $trim: { input: '$hostelBlock' } } }, roomNumber: { $toLower: { $trim: { input: '$roomNumber' } } } }, count: { $sum: 1 } } }
     ]);
 
-    const occupancyMap = new Map(roomOccupancy.map(r => [r._id, r.count]));
+    const occupancyMap = new Map(roomOccupancy.map(r => [`${r._id.hostelBlock}|${r._id.roomNumber}`, r.count]));
 
     const roomsWithOccupancy = rooms.map((room: any) => ({
       ...room,
-      currentOccupancy: occupancyMap.get(room.roomNumber.toLowerCase()) || 0
+      currentOccupancy: occupancyMap.get(`${room.hostelBlock.trim().toLowerCase()}|${room.roomNumber.trim().toLowerCase()}`) || 0
     }));
 
     res.json(roomsWithOccupancy);
@@ -167,11 +172,9 @@ router.put('/:id', authMiddleware, async (req: any, res) => {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    // Ensure Admin can only edit their block's rooms
     const room = await Room.findOneAndUpdate(
       {
-        _id: req.params.id,
-        hostelBlock: req.user.hostelBlock
+        _id: req.params.id
       },
       req.body,
       { new: true }
@@ -194,8 +197,7 @@ router.delete('/:id', authMiddleware, async (req: any, res) => {
     }
 
     const room = await Room.findOneAndDelete({
-      _id: req.params.id,
-      hostelBlock: req.user.hostelBlock
+      _id: req.params.id
     });
 
     if (!room) {
@@ -270,10 +272,6 @@ router.post('/swap', authMiddleware, async (req: any, res) => {
 
     if (!studentA || !studentB) {
       return res.status(404).json({ error: 'One or both students not found' });
-    }
-
-    if (studentA.hostelBlock !== req.user.hostelBlock || studentB.hostelBlock !== req.user.hostelBlock) {
-      return res.status(403).json({ error: 'Unauthorized to swap students from another block' });
     }
 
     const roomA = studentA.roomNumber;

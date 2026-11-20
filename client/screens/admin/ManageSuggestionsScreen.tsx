@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { StyleSheet, View, ScrollView, Pressable, Alert, Platform, RefreshControl } from "react-native";
+import { StyleSheet, View, ScrollView, Pressable, Alert, Platform, RefreshControl, TextInput } from "react-native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useQuery } from "@tanstack/react-query";
@@ -35,13 +35,15 @@ export default function ManageSuggestionsScreen() {
     const { theme } = useTheme();
     const { user } = useAuth();
 
+    const [selectedHostel, setSelectedHostel] = useState(user?.hostelBlock || "");
+    const [hostelDraft, setHostelDraft] = useState(user?.hostelBlock || "");
     const [selectedCategory, setSelectedCategory] = useState<MealCategory>("breakfast");
     const [isExporting, setIsExporting] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
 
     const { data: suggestions, isLoading, refetch } = useQuery({
-        queryKey: ['menu-suggestions', `?hostelBlock=${user?.hostelBlock || ''}&week=current`],
-        enabled: !!user?.hostelBlock,
+        queryKey: ['menu-suggestions', `${selectedHostel.trim() ? `?hostelBlock=${encodeURIComponent(selectedHostel.trim())}&week=current` : '?week=current'}`],
+        enabled: !!user,
         refetchOnMount: true,
         refetchOnReconnect: true,
         refetchOnWindowFocus: true,
@@ -64,7 +66,8 @@ export default function ManageSuggestionsScreen() {
     const handleExport = async () => {
         setIsExporting(true);
         try {
-            const response = await apiRequest("GET", `/menu-suggestions/export/excel?t=${Date.now()}`);
+            const blockQuery = selectedHostel.trim() ? `&hostelBlock=${encodeURIComponent(selectedHostel.trim())}` : "";
+            const response = await apiRequest("GET", `/menu-suggestions/export/excel?t=${Date.now()}${blockQuery}`);
 
             if (!response.ok) throw new Error("Export failed");
 
@@ -74,7 +77,7 @@ export default function ManageSuggestionsScreen() {
                 const url = window.URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `Menu_Suggestions_${user?.hostelBlock}.xlsx`;
+                a.download = `Menu_Suggestions_${selectedHostel.trim() || 'Institution'}.xlsx`;
                 document.body.appendChild(a);
                 a.click();
                 window.URL.revokeObjectURL(url);
@@ -90,7 +93,7 @@ export default function ManageSuggestionsScreen() {
                 reader.readAsDataURL(blob);
             });
 
-            const filename = `Menu_Suggestions_${user?.hostelBlock}.xlsx`;
+            const filename = `Menu_Suggestions_${selectedHostel.trim() || 'Institution'}.xlsx`;
             
             // Create file using new SDK 54 API
             const file = new File(Paths.document, filename);
@@ -150,7 +153,20 @@ export default function ManageSuggestionsScreen() {
             >
                 <Animated.View entering={FadeInDown.delay(100)} style={styles.headerSection}>
                     <ThemedText type="h1">Food Suggestions</ThemedText>
-                    <ThemedText type="bodySmall" secondary>Top student requests for this week</ThemedText>
+                    <ThemedText type="bodySmall" secondary>Review requests across your institution or focus on one block.</ThemedText>
+
+                    <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md }}>
+                        <TextInput
+                            value={hostelDraft}
+                            onChangeText={setHostelDraft}
+                            placeholder="Campus block (blank shows all)"
+                            placeholderTextColor={theme.textSecondary}
+                            accessibilityLabel="Filter suggestions by campus block"
+                            style={{ flex: 1, minHeight: 48, borderRadius: BorderRadius.md, paddingHorizontal: Spacing.md, backgroundColor: theme.backgroundSecondary, color: theme.text }}
+                        />
+                        <Button onPress={() => setSelectedHostel(hostelDraft.trim())}>Apply</Button>
+                        <Button variant="secondary" onPress={() => { setHostelDraft(""); setSelectedHostel(""); }}>All</Button>
+                    </View>
 
                     <Button
                         variant="primary"

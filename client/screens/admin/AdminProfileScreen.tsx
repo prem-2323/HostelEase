@@ -16,7 +16,6 @@ import { useTheme } from "@/hooks/useTheme";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest, getQueryFn } from "@/lib/query-client";
 import { Colors, Spacing, BorderRadius, Shadows } from "@/constants/theme";
-import { HOSTEL_CODES } from "@/constants/hostels";
 import { FloatingBackground } from "@/components/FloatingBackground";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
 
@@ -112,14 +111,11 @@ export default function AdminProfileScreen() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [skipCurrentPassword, setSkipCurrentPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [showVerifyCodeModal, setShowVerifyCodeModal] = useState(false);
-  const [verifyCode, setVerifyCode] = useState("");
 
   const [showPhoneModal, setShowPhoneModal] = useState(false);
   const [phone, setPhone] = useState(user?.phone || "");
@@ -185,22 +181,15 @@ export default function AdminProfileScreen() {
     setErrors({});
     const newErrors: Record<string, string> = {};
 
-    // Get the correct hostel code from HOSTEL_CODES based on user's hostelBlock
-    const correctHostelCode = HOSTEL_CODES[user?.hostelBlock || ""] || "";
-
-    if (!currentPassword && !skipCurrentPassword) newErrors.currentPassword = "Current password is required";
-    if (skipCurrentPassword && !verifyCode) newErrors.currentPassword = "Please enter your hostel code";
-    if (skipCurrentPassword && verifyCode && verifyCode.trim() !== correctHostelCode.trim()) {
-      newErrors.currentPassword = "Hostel code is incorrect";
-    }
+    if (!currentPassword) newErrors.currentPassword = "Current password is required";
     if (!newPassword) newErrors.newPassword = "New password is required";
     if (!confirmPassword) newErrors.confirmPassword = "Confirm password is required";
 
     if (newPassword && confirmPassword && newPassword !== confirmPassword) {
       newErrors.confirmPassword = "Passwords do not match";
     }
-    if (newPassword && newPassword.length < 6) {
-      newErrors.newPassword = "Password must be at least 6 characters";
+    if (newPassword && newPassword.length < 8) {
+      newErrors.newPassword = "Password must be at least 8 characters";
     }
 
     if (Object.keys(newErrors).length > 0) {
@@ -209,8 +198,7 @@ export default function AdminProfileScreen() {
     }
 
     setIsLoading(true);
-    // Send empty string if skipping current password with hostel code verification
-    const result = await changePassword(skipCurrentPassword ? "" : currentPassword, newPassword);
+    const result = await changePassword(currentPassword, newPassword);
     setIsLoading(false);
 
     if (result.success) {
@@ -218,8 +206,6 @@ export default function AdminProfileScreen() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setVerifyCode("");
-      setSkipCurrentPassword(false);
       setErrors({});
       Alert.alert("Success", "Password changed successfully");
     } else {
@@ -553,58 +539,16 @@ export default function AdminProfileScreen() {
             <KeyboardAwareScrollViewCompat contentContainerStyle={styles.modalForm}>
               <View style={[styles.inputGroup, { marginBottom: Spacing.lg }]}>
                 <ThemedText type="bodySmall" secondary style={styles.label}>Current Password</ThemedText>
-                {!skipCurrentPassword ? (
-                  renderPasswordInput(
-                    "Enter current password",
-                    currentPassword,
-                    setCurrentPassword,
-                    "currentPassword",
-                    showCurrentPassword,
-                    () => setShowCurrentPassword(!showCurrentPassword),
-                    errors.currentPassword
-                  )
-                ) : (
-                  <View style={[styles.inputContainer, { backgroundColor: theme.backgroundSecondary, justifyContent: 'center', borderColor: theme.border, borderWidth: 1 }]}>
-                    <ThemedText type="body" style={{ color: theme.textSecondary, fontStyle: 'italic', paddingHorizontal: Spacing.lg }}>Verified with Hostel Code</ThemedText>
-                  </View>
+                {renderPasswordInput(
+                  "Enter current password",
+                  currentPassword,
+                  setCurrentPassword,
+                  "currentPassword",
+                  showCurrentPassword,
+                  () => setShowCurrentPassword(!showCurrentPassword),
+                  errors.currentPassword
                 )}
-                <Pressable onPress={() => setSkipCurrentPassword(!skipCurrentPassword)} style={{ marginTop: 8, alignSelf: 'flex-end' }}>
-                  <ThemedText type="caption" style={{ color: Colors.primary.main, fontWeight: '600' }}>
-                    {skipCurrentPassword ? "Use password instead" : "Verify with Hostel Code"}
-                  </ThemedText>
-                </Pressable>
               </View>
-
-              {skipCurrentPassword && (
-                <View style={[styles.inputGroup, { marginBottom: Spacing.lg, padding: Spacing.lg, backgroundColor: Colors.primary.main + '10', borderRadius: BorderRadius.md, borderColor: Colors.primary.main + '30', borderWidth: 1 }]}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.md }}>
-                    <Feather name="key" size={20} color={Colors.primary.main} />
-                    <ThemedText type="bodySmall" secondary style={[styles.label, { marginLeft: Spacing.md }]}>Verify with Hostel Code</ThemedText>
-                  </View>
-                  <View style={[styles.inputContainer, { backgroundColor: theme.backgroundDefault, borderColor: errors.currentPassword ? Colors.status.error : Colors.primary.main + '20', borderWidth: 1, marginBottom: Spacing.md }]}>
-                    <TextInput
-                      style={[styles.input, { color: theme.text, outlineStyle: 'none' } as any]}
-                      placeholder="Enter code"
-                      placeholderTextColor={theme.textSecondary}
-                      value={verifyCode}
-                      onChangeText={setVerifyCode}
-                    />
-                  </View>
-                  {errors.currentPassword && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.md }}>
-                      <Feather name="alert-circle" size={16} color={Colors.status.error} />
-                      <ThemedText type="caption" style={{ color: Colors.status.error, marginLeft: Spacing.sm, fontWeight: '600' }}>
-                        {errors.currentPassword}
-                      </ThemedText>
-                    </View>
-                  )}
-                  <Pressable onPress={() => setShowVerifyCodeModal(true)} style={{ alignSelf: 'flex-end' }}>
-                    <ThemedText type="caption" style={{ color: Colors.primary.main, fontWeight: '600' }}>
-                      Where to find it?
-                    </ThemedText>
-                  </Pressable>
-                </View>
-              )}
 
               <View style={styles.inputGroup}>
                 <ThemedText type="bodySmall" secondary style={styles.label}>
@@ -641,74 +585,6 @@ export default function AdminProfileScreen() {
               >
                 Update Password
               </Button>
-            </KeyboardAwareScrollViewCompat>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Hostel Code Info Modal */}
-      <Modal
-        visible={showVerifyCodeModal}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setShowVerifyCodeModal(false)}
-        accessibilityViewIsModal={true}
-      >
-        <View style={[styles.modalOverlay, { backgroundColor: "rgba(0,0,0,0.5)" }]}>
-          <View style={[styles.modalContent, { backgroundColor: theme.backgroundRoot, paddingBottom: Spacing.xl }]}>
-            <View style={styles.modalHeader}>
-              <ThemedText type="h3">Hostel Code</ThemedText>
-              <Pressable
-                onPress={() => setShowVerifyCodeModal(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Close hostel code information"
-                hitSlop={10}
-                android_ripple={{ color: "rgba(0,0,0,0.08)", borderless: true }}
-              >
-                <Feather name="x" size={24} color={theme.text} />
-              </Pressable>
-            </View>
-            <KeyboardAwareScrollViewCompat contentContainerStyle={styles.modalForm}>
-              <View style={{ marginBottom: Spacing.lg, padding: Spacing.lg, backgroundColor: Colors.primary.main + '10', borderRadius: BorderRadius.md, borderColor: Colors.primary.main + '30', borderWidth: 1 }}>
-                <ThemedText type="body" style={{ fontWeight: '600', marginBottom: Spacing.md }}>Your Hostel Code</ThemedText>
-                <ThemedText type="bodySmall" secondary style={{ marginBottom: Spacing.lg }}>
-                  Your unique hostel code is a security feature that helps verify your identity when resetting your password.
-                </ThemedText>
-              </View>
-
-              <ThemedText type="body" style={{ fontWeight: '600', marginBottom: Spacing.md }}>Where to find your code:</ThemedText>
-
-              <View style={{ gap: Spacing.md, marginBottom: Spacing.lg }}>
-                <View style={{ flexDirection: 'row', gap: Spacing.md, alignItems: 'flex-start' }}>
-                  <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.primary.main, justifyContent: 'center', alignItems: 'center' }}>
-                    <ThemedText style={{ color: 'white', fontWeight: 'bold' }}>1</ThemedText>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <ThemedText type="body" style={{ fontWeight: '600' }}>Hostel Information</ThemedText>
-                    <ThemedText type="caption" secondary>Check the Hostel Information section</ThemedText>
-                  </View>
-                </View>
-                <View style={{ flexDirection: 'row', gap: Spacing.md, alignItems: 'flex-start' }}>
-                  <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.primary.main, justifyContent: 'center', alignItems: 'center' }}>
-                    <ThemedText style={{ color: 'white', fontWeight: 'bold' }}>2</ThemedText>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <ThemedText type="body" style={{ fontWeight: '600' }}>Hostel Display Board</ThemedText>
-                    <ThemedText type="caption" secondary>Check the announcement board near the entrance</ThemedText>
-                  </View>
-                </View>
-                <View style={{ flexDirection: 'row', gap: Spacing.md, alignItems: 'flex-start' }}>
-                  <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.primary.main, justifyContent: 'center', alignItems: 'center' }}>
-                    <ThemedText style={{ color: 'white', fontWeight: 'bold' }}>3</ThemedText>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <ThemedText type="body" style={{ fontWeight: '600' }}>Contact Hostel Admin</ThemedText>
-                    <ThemedText type="caption" secondary>Ask your hostel administrator for assistance</ThemedText>
-                  </View>
-                </View>
-              </View>
-
-              <Button onPress={() => setShowVerifyCodeModal(false)} fullWidth>Got it</Button>
             </KeyboardAwareScrollViewCompat>
           </View>
         </View>

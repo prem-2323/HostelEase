@@ -20,16 +20,18 @@ const getWeekNumber = (d: Date) => {
 // Apply auth middleware
 router.use(authMiddleware);
 
-// GET /?week=current (Scoped by Block)
-// Supports optional query params forDate (ISO string), mealType, and hostelBlock (admin/debug)
+// Admins can review the institution's suggestions; students see their block's suggestions.
 router.get('/', async (req: any, res) => {
   try {
     const { week, forDate, mealType, hostelBlock: requestedBlock } = req.query;
-    // Prefer the user's block. Allow override only for admins/debugging
-    const uBlock = (req.user?.role?.toLowerCase() === 'admin' && requestedBlock) ? requestedBlock : req.user?.hostelBlock;
+    const isAdmin = req.user?.role?.toLowerCase() === 'admin';
+    const uBlock = isAdmin
+      ? (typeof requestedBlock === 'string' ? requestedBlock.trim() : undefined)
+      : req.user?.hostelBlock;
 
     const query: any = {};
 
+    if (!isAdmin && !uBlock) return res.status(400).json({ error: 'Your account is not assigned to a campus block' });
     if (uBlock) query.hostelBlock = uBlock;
 
     // If forDate provided, compute week/year from that date
@@ -232,11 +234,10 @@ router.post('/:id/vote', async (req: any, res) => {
 // ADMIN: Update Status
 router.patch('/:id/status', async (req: any, res) => {
   try {
-    const uBlock = req.user.hostelBlock;
     const { status, adminRemarks, scheduledDate } = req.body;
     if (req.user.role?.toLowerCase() !== 'admin') return res.status(403).json({ error: 'Admin only' });
 
-    const suggestion = await MenuSuggestion.findOne({ _id: req.params.id, hostelBlock: uBlock });
+    const suggestion = await MenuSuggestion.findOne({ _id: req.params.id });
     if (!suggestion) return res.status(404).json({ error: 'Suggestion not found or unauthorized' });
 
     suggestion.status = status;
@@ -249,7 +250,7 @@ router.patch('/:id/status', async (req: any, res) => {
       sDate.setHours(0, 0, 0, 0);
 
       const existingMenu = await MessMenu.findOne({
-        hostelBlock: uBlock,
+        hostelBlock: suggestion.hostelBlock,
         date: {
           $gte: new Date(sDate.setHours(0, 0, 0, 0)),
           $lte: new Date(sDate.setHours(23, 59, 59, 999))
@@ -259,7 +260,7 @@ router.patch('/:id/status', async (req: any, res) => {
 
       if (!existingMenu) {
         const newMenu = new MessMenu({
-          hostelBlock: uBlock,
+          hostelBlock: suggestion.hostelBlock,
           mealType: suggestion.category === 'snacks' ? 'dinner' : suggestion.category,
           items: [suggestion.dishName],
           date: sDate,
@@ -288,13 +289,14 @@ router.patch('/:id/status', async (req: any, res) => {
 router.get('/export/kitchen', async (req: any, res) => {
   try {
     if (req.user.role?.toLowerCase() !== 'admin') return res.status(403).json({ error: 'Admin only' });
-    const uBlock = req.user.hostelBlock;
+    const uBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : undefined;
 
     const { week, year } = getWeekNumber(new Date());
-    const suggestions = await MenuSuggestion.find({
-      hostelBlock: uBlock,
+    const suggestionQuery: any = {
       status: { $in: ['approved', 'scheduled'] }
-    }).sort({ category: 1, voteCount: -1 });
+    };
+    if (uBlock) suggestionQuery.hostelBlock = uBlock;
+    const suggestions = await MenuSuggestion.find(suggestionQuery).sort({ category: 1, voteCount: -1 });
 
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Kitchen Menu Suggestions');
@@ -348,7 +350,7 @@ router.get('/export/kitchen', async (req: any, res) => {
     });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=Kitchen_Menu_${uBlock}_W${week}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename=Kitchen_Menu_${uBlock || 'Institution'}_W${week}.xlsx`);
 
     await workbook.xlsx.write(res);
     res.end();
@@ -363,14 +365,15 @@ router.get('/export/kitchen', async (req: any, res) => {
 router.get('/export/excel', async (req: any, res) => {
   try {
     if (req.user.role?.toLowerCase() !== 'admin') return res.status(403).json({ error: 'Admin only' });
-    const uBlock = req.user.hostelBlock;
+    const uBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : undefined;
 
     const { week, year } = getWeekNumber(new Date());
-    const suggestions = await MenuSuggestion.find({
-      hostelBlock: uBlock,
+    const suggestionQuery: any = {
       weekNumber: week,
       year: year
-    }).sort({ voteCount: -1 });
+    };
+    if (uBlock) suggestionQuery.hostelBlock = uBlock;
+    const suggestions = await MenuSuggestion.find(suggestionQuery).sort({ voteCount: -1 });
 
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Top Menu Suggestions');
@@ -423,7 +426,7 @@ router.get('/export/excel', async (req: any, res) => {
     });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=Top_Suggestions_${uBlock}_W${week}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename=Top_Suggestions_${uBlock || 'Institution'}_W${week}.xlsx`);
 
     await workbook.xlsx.write(res);
     res.end();

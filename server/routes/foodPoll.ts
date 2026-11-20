@@ -20,15 +20,18 @@ const formatPollForClient = (poll: IFoodPoll | null | undefined, userId: string)
   })),
 });
 
-// GET all polls for user's hostel block
+// Admins review all polls in their institution; students see their own block.
 router.get('/', authMiddleware, async (req: any, res) => {
   try {
-    const hostelBlock = req.user?.hostelBlock;
-    if (!hostelBlock) {
+    const requestedBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : '';
+    const isAdmin = req.user?.role?.toLowerCase() === 'admin';
+    const hostelBlock = requestedBlock || (isAdmin ? undefined : req.user?.hostelBlock);
+    if (!hostelBlock && !isAdmin) {
       return res.status(400).json({ error: 'User not assigned to a hostel block' });
     }
 
-    const blockPolls = await FoodPoll.find({ hostelBlock })
+    const query = hostelBlock ? { hostelBlock } : {};
+    const blockPolls = await FoodPoll.find(query)
       .sort({ createdAt: -1 })
       .lean<IFoodPoll[]>();
 
@@ -47,7 +50,7 @@ router.get('/:pollId', authMiddleware, async (req: any, res) => {
       return res.status(404).json({ error: 'Poll not found' });
     }
 
-    if (poll.hostelBlock !== req.user?.hostelBlock) {
+    if (poll.hostelBlock !== req.user?.hostelBlock && req.user?.role?.toLowerCase() !== 'admin') {
       return res.status(403).json({ error: 'Unauthorized' });
     }
 
@@ -66,7 +69,9 @@ router.post('/', authMiddleware, async (req: any, res) => {
     }
 
     const { title, description, foods } = req.body;
-    const hostelBlock = req.user?.hostelBlock;
+    const hostelBlock = typeof req.body.hostelBlock === 'string' && req.body.hostelBlock.trim()
+      ? req.body.hostelBlock.trim()
+      : req.user?.hostelBlock;
 
     if (!title || !foods || !Array.isArray(foods) || foods.length === 0) {
       return res.status(400).json({ error: 'Title and at least one food item required' });
@@ -136,7 +141,7 @@ router.post('/:pollId/vote', authMiddleware, async (req: any, res) => {
       return res.status(404).json({ error: 'Poll not found' });
     }
 
-    if (poll.hostelBlock !== req.user?.hostelBlock) {
+    if (poll.hostelBlock !== req.user?.hostelBlock && req.user?.role?.toLowerCase() !== 'admin') {
       return res.status(403).json({ error: 'Unauthorized' });
     }
 
@@ -185,7 +190,7 @@ router.get('/:pollId/export', authMiddleware, async (req: any, res) => {
       return res.status(404).json({ error: 'Poll not found' });
     }
 
-    if (poll.hostelBlock !== req.user?.hostelBlock) {
+    if (poll.hostelBlock !== req.user?.hostelBlock && req.user?.role?.toLowerCase() !== 'admin') {
       return res.status(403).json({ error: 'Unauthorized' });
     }
 
@@ -260,10 +265,6 @@ router.delete('/:pollId', authMiddleware, async (req: any, res) => {
 
     if (!poll) {
       return res.status(404).json({ error: 'Poll not found' });
-    }
-
-    if (poll.hostelBlock !== req.user?.hostelBlock) {
-      return res.status(403).json({ error: 'Unauthorized' });
     }
 
     poll.isActive = false;

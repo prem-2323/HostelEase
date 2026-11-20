@@ -15,9 +15,7 @@ const CurfewConfigSchema = new Schema<ICurfewConfig>(
     key: {
       type: String,
       required: true,
-      unique: true,
       default: 'default',
-      index: true,
     },
     curfewHour: {
       type: Number,
@@ -46,6 +44,8 @@ const CurfewConfigSchema = new Schema<ICurfewConfig>(
   },
   { timestamps: true }
 );
+
+CurfewConfigSchema.index({ institutionId: 1, key: 1 }, { unique: true });
 
 export default mongoose.models.CurfewConfig ||
   mongoose.model<ICurfewConfig>('CurfewConfig', CurfewConfigSchema);

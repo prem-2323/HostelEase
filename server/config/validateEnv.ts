@@ -66,11 +66,7 @@ export function logEnvironmentConfig(config: EnvironmentConfig): void {
   console.log("📋 Environment Configuration:");
   console.log(`   Node Environment: ${config.nodeEnv}`);
   console.log(`   Port: ${config.port}`);
-  console.log(
-    `   MongoDB: ${config.mongoUri.substring(0, 30)}...${
-      config.mongoUri.length > 30 ? "(hidden)" : ""
-    }`
-  );
+  console.log("   MongoDB: configured (connection details hidden)");
   console.log(
     `   JWT Secret: ${config.jwtSecret.length > 0 ? "✓ Set" : "✗ Not Set"}`
   );

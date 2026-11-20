@@ -122,29 +122,12 @@ function setupRequestLogging(app: express.Application) {
   app.use((req, res, next) => {
     const start = Date.now();
     const reqPath = req.path;
-    let capturedJsonResponse: Record<string, unknown> | undefined;
-
-    const originalResJson = res.json.bind(res);
-    res.json = (body: any) => {
-      capturedJsonResponse = body;
-      return originalResJson(body);
-    };
 
     res.on("finish", () => {
       if (!reqPath.startsWith("/api")) return;
 
       const duration = Date.now() - start;
-      let logLine = `${req.method} ${reqPath} ${res.statusCode} in ${duration}ms`;
-
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
-
-      if (logLine.length > 100) {
-        logLine = logLine.slice(0, 99) + "…";
-      }
-
-      log(logLine);
+      log(req.method + " " + reqPath + " " + res.statusCode + " in " + duration + "ms");
     });
 
     next();

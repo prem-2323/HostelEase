@@ -19,6 +19,11 @@ interface User {
   name: string;
   phone?: string;
   role: UserRole;
+  institutionId: string;
+  institutionName: string;
+  institutionCode: string;
+  institutionType: string;
+  gatekeeperInviteCode?: string;
   roomNumber?: string;
   hostelBlock?: string;
   gateNumber?: number;
@@ -26,6 +31,7 @@ interface User {
 }
 
 interface RegisterData {
+  institutionCode: string;
   registerId: string;
   password: string;
   name: string;
@@ -37,12 +43,24 @@ interface RegisterData {
   gateCode?: string;
 }
 
+interface CreateInstitutionData {
+  name: string;
+  type: string;
+  address?: string;
+  contactEmail?: string;
+  adminName: string;
+  adminRegisterId: string;
+  adminPassword: string;
+  adminPhone?: string;
+}
+
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  login: (registerId: string, password: string, role?: string, hostelBlock?: string) => Promise<{ success: boolean; error?: string }>;
+  login: (registerId: string, password: string, role?: string, institutionCode?: string) => Promise<{ success: boolean; error?: string }>;
   register: (data: RegisterData) => Promise<{ success: boolean; error?: string }>;
+  createInstitution: (data: CreateInstitutionData) => Promise<{ success: boolean; error?: string; institutionCode?: string; gatekeeperInviteCode?: string }>;
   logout: () => Promise<void>;
   updateUser: (userData: Partial<User>) => Promise<void>; // ✅ ADDED
   changePassword: (
@@ -90,6 +108,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (storedUser && storedToken) {
         try {
           const parsedUser = JSON.parse(storedUser) as User;
+          if (!parsedUser.institutionId || !parsedUser.institutionCode) {
+            await AsyncStorage.removeItem(AUTH_STORAGE_KEY);
+            await AsyncStorage.removeItem(AUTH_TOKEN_KEY);
+            setUser(null);
+            return;
+          }
           const normalizedUser: User = {
             ...parsedUser,
             role: normalizeUserRole(parsedUser.role),
@@ -117,14 +141,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   /* ✅ LOGIN */
-  const login = async (registerId: string, password: string, role?: string, hostelBlock?: string) => {
+  const login = async (registerId: string, password: string, role?: string, institutionCode?: string) => {
     try {
       const normalizedRegisterId = registerId.trim();
       const response = await apiRequest("POST", "/auth/login", {
         registerId: normalizedRegisterId,
         password,
         role,
-        hostelBlock,
+        institutionCode,
       });
 
       const data = await response.json();
@@ -171,6 +195,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       setUser(normalizedUser);
       return { success: true };
+    } catch {
+      return { success: false, error: "Network error. Please try again." };
+    }
+  };
+
+  const createInstitution = async (data: CreateInstitutionData) => {
+    try {
+      const response = await apiRequest("POST", "/institutions/register", data);
+      const responseData = await response.json();
+      if (!response.ok) {
+        return { success: false, error: responseData.error || "Institution setup failed." };
+      }
+
+      const normalizedUser: User = {
+        ...responseData.user,
+        role: normalizeUserRole(responseData.user?.role),
+      };
+      await AsyncStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(normalizedUser));
+      await AsyncStorage.setItem(AUTH_TOKEN_KEY, responseData.token);
+      setUser(normalizedUser);
+      return {
+        success: true,
+        institutionCode: responseData.institution?.code,
+        gatekeeperInviteCode: responseData.institution?.gatekeeperInviteCode,
+      };
     } catch {
       return { success: false, error: "Network error. Please try again." };
     }
@@ -233,6 +282,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: !!user,
         login,
         register,
+        createInstitution,
         logout,
         updateUser,
         changePassword,

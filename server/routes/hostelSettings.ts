@@ -7,8 +7,7 @@ const router = express.Router();
 // Get settings for a hostel block
 router.get("/:hostelBlock", authMiddleware, async (req: any, res) => {
     try {
-        // Enforce Block Isolation
-        if (req.user.hostelBlock !== req.params.hostelBlock) {
+        if (req.user.role?.toLowerCase() !== "admin" && req.user.hostelBlock !== req.params.hostelBlock) {
             return res.status(403).json({ error: "Unauthorized access to block settings" });
         }
 
@@ -36,11 +35,6 @@ router.put("/:hostelBlock", authMiddleware, async (req: any, res) => {
     try {
         if (req.user.role?.toLowerCase() !== "admin") {
             return res.status(403).json({ error: "Admin only" });
-        }
-
-        // Admins can only update their own block
-        if (req.user.hostelBlock !== req.params.hostelBlock) {
-            return res.status(403).json({ error: "Unauthorized to update another hostel's settings" });
         }
 
         const { leaveWindowFrom, leaveWindowTo, leaveWindowLabel } = req.body;

@@ -27,7 +27,6 @@ const QRTokenLogSchema = new Schema<IQRTokenLog>(
     expiresAt: {
       type: Date,
       required: true,
-      index: true,
     },
     usedAt: {
       type: Date,

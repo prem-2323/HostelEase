@@ -1,6 +1,8 @@
 import GatePass from '../models/GatePass';
 import User from '../models/User';
 import Notification from '../models/Notification';
+import Institution from '../models/Institution';
+import { runWithInstitutionScope } from '../tenancy/tenantScope';
 
 const LATE_CHECK_INTERVAL_MS = 60 * 1000; // 1 minute
 let intervalRef: NodeJS.Timeout | null = null;
@@ -23,7 +25,7 @@ function minutesBetween(from: Date, to: Date): number {
  * student's hostel block. Uses a unique compound index
  * (gatePassId + type + recipientId) to avoid duplicates.
  */
-export async function runLateCheckCycle(): Promise<number> {
+async function runInstitutionLateCheckCycle(): Promise<number> {
   const now = new Date();
 
   const latePasses = await GatePass.find({
@@ -115,6 +117,24 @@ export async function runLateCheckCycle(): Promise<number> {
 
   if (created > 0) {
     console.log(`🔔 Late-check: created ${created} new notification(s)`);
+  }
+
+  return created;
+}
+
+export async function runLateCheckCycle(): Promise<number> {
+  const institutions = await Institution.find({ isActive: true }).select("_id");
+  let created = 0;
+
+  for (const institution of institutions) {
+    try {
+      created += await runWithInstitutionScope(
+        institution._id,
+        runInstitutionLateCheckCycle
+      );
+    } catch (error) {
+      console.error("[late-check] Institution cycle failed:", error);
+    }
   }
 
   return created;

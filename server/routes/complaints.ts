@@ -5,7 +5,7 @@ import { authMiddleware } from '../middleware/auth';
 
 const router = express.Router();
 
-// Get all complaints (Admin view - Scoped by Block)
+// Get all complaints for this institution
 router.get('/', authMiddleware, async (req: any, res) => {
   try {
     // Fetch latest user data to ensure valid hostelBlock
@@ -15,10 +15,7 @@ router.get('/', authMiddleware, async (req: any, res) => {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    // Admin sees only complaints from their block
-    const complaints = await Complaint.find({
-      hostelBlock: admin.hostelBlock
-    })
+    const complaints = await Complaint.find({})
       .populate('userId', 'name registerId phone roomNumber hostelBlock')
       .sort({ createdAt: -1 });
 
@@ -32,17 +29,12 @@ router.get('/', authMiddleware, async (req: any, res) => {
 // Get complaints by user (Student view - their own history)
 router.get('/user/:userId', authMiddleware, async (req: any, res) => {
   try {
-    // Security check: Only own data or admin of same block
+    // Security check: only the owner or an administrator in this institution
     if (req.params.userId !== req.user.id) {
       if (req.user.role?.toLowerCase() !== 'admin') {
         return res.status(403).json({ error: 'Unauthorized' });
       }
 
-      // If admin, check if target user is in same block
-      const targetUser = await User.findById(req.params.userId);
-      if (!targetUser || targetUser.hostelBlock !== req.user.hostelBlock) {
-        return res.status(403).json({ error: 'Unauthorized to view complaints from another block' });
-      }
     }
 
     const complaints = await Complaint.find({ userId: req.params.userId })
@@ -86,22 +78,17 @@ router.post('/', authMiddleware, async (req: any, res) => {
   }
 });
 
-// Update complaint status (Admin - Scoped)
+// Update complaint status (institution administrator)
 router.patch('/:id/status', authMiddleware, async (req: any, res) => {
   try {
     const { status, adminRemarks } = req.body;
 
-    // Verify admin and their block
     const admin = await User.findById(req.user.id);
     if (!admin || admin.role?.toLowerCase() !== 'admin') {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    // Find complaint and verify it belongs to admin's block
-    const complaint = await Complaint.findOne({
-      _id: req.params.id,
-      hostelBlock: admin.hostelBlock
-    });
+    const complaint = await Complaint.findById(req.params.id);
 
     if (!complaint) {
       return res.status(404).json({ error: 'Complaint not found or unauthorized' });

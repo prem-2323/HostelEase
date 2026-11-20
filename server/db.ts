@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { MONGODB_URI } from './config/env';
+import './tenancy/tenantScope';
 
 if (!MONGODB_URI) {
   throw new Error('Missing required environment variable: MONGODB_URI');

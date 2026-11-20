@@ -1,11 +1,12 @@
 import mongoose, { Schema, Document } from "mongoose";
 
 export interface IUser extends Document {
+  institutionId: mongoose.Types.ObjectId;
   name: string;
   registerId: string;
   password: string;
   role: "student" | "admin" | "gatekeeper" | "STUDENT" | "ADMIN" | "GATEKEEPER";
-  hostelBlock: string;
+  hostelBlock?: string;
   gateNumber?: number;
   roomNumber?: string;
   phone?: string;
@@ -15,7 +16,7 @@ export interface IUser extends Document {
 
 const UserSchema = new Schema({
   name: { type: String, required: true },
-  registerId: { type: String, required: true, unique: true },
+  registerId: { type: String, required: true, trim: true },
   password: { type: String, required: true },
   role: {
     type: String,
@@ -24,7 +25,7 @@ const UserSchema = new Schema({
   },
   hostelBlock: {
     type: String,
-    required: true, // 🔥 VERY IMPORTANT
+    trim: true,
   },
   gateNumber: {
     type: Number,
@@ -44,7 +45,7 @@ const UserSchema = new Schema({
 });
 
 // Indexes for performance optimization
-UserSchema.index({ registerId: 1 });
+UserSchema.index({ registerId: 1, institutionId: 1 }, { unique: true });
 UserSchema.index({ role: 1 });
 UserSchema.index({ hostelBlock: 1 });
 UserSchema.index({ role: 1, hostelBlock: 1 });

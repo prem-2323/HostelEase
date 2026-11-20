@@ -21,11 +21,17 @@ export default function MealAnalyticsScreen() {
     const { user } = useAuth();
 
     const { data: analytics, isLoading, refetch } = useQuery({
-        queryKey: ['/meal-ratings/analytics', user?.hostelBlock],
-        enabled: !!user?.hostelBlock,
+        queryKey: ['/meal-ratings/admin/stats'],
+        enabled: !!user,
     });
 
-    const ratingStats = (analytics as any) || { breakfast: 0, lunch: 0, dinner: 0, totalRatings: 0 };
+    const ratingRows = (analytics as any)?.overview || [];
+    const ratingStats = {
+        breakfast: ratingRows.find((row: any) => row._id === 'breakfast')?.avgRating || 0,
+        lunch: ratingRows.find((row: any) => row._id === 'lunch')?.avgRating || 0,
+        dinner: ratingRows.find((row: any) => row._id === 'dinner')?.avgRating || 0,
+        totalRatings: ratingRows.reduce((total: number, row: any) => total + (row.totalRatings || 0), 0),
+    };
 
     const RatingCard = ({ title, rating, icon, color }: any) => (
         <View style={[styles.analyticsCard, { backgroundColor: theme.backgroundSecondary }]}>
@@ -91,7 +97,7 @@ export default function MealAnalyticsScreen() {
 
                 <View style={[styles.detailCard, { backgroundColor: theme.backgroundSecondary }]}>
                     <Feather name="bar-chart-2" size={20} color={theme.textSecondary} />
-                    <ThemedText type="bodySmall" secondary>Based on {ratingStats.totalRatings} total reviews from students in {user?.hostelBlock}</ThemedText>
+                    <ThemedText type="bodySmall" secondary>Based on {ratingStats.totalRatings} student reviews across your institution</ThemedText>
                 </View>
 
             </ScrollView>

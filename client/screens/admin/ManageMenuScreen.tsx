@@ -114,6 +114,15 @@ export default function ManageMenuScreen() {
 
   const { user } = useAuth(); // Need user for hostelBlock
 
+  const [selectedHostel, setSelectedHostel] = useState(user?.hostelBlock || "Main Campus");
+  const [hostelDraft, setHostelDraft] = useState(user?.hostelBlock || "Main Campus");
+  useEffect(() => {
+    if (user?.hostelBlock) {
+      setSelectedHostel(user.hostelBlock);
+      setHostelDraft(user.hostelBlock);
+    }
+  }, [user?.hostelBlock]);
+
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [showModal, setShowModal] = useState(false);
   const [mealType, setMealType] = useState<MealType>("breakfast");
@@ -209,13 +218,13 @@ export default function ManageMenuScreen() {
   const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
 
   const { data: menuData, refetch, isLoading } = useQuery({
-    queryKey: ['mess-menus', `${dateString}?hostelBlock=${user?.hostelBlock || ''}`],
-    enabled: !!user?.hostelBlock
+    queryKey: ['mess-menus', `${dateString}?hostelBlock=${encodeURIComponent(selectedHostel)}`],
+    enabled: !!selectedHostel
   });
 
   const { data: suggestions } = useQuery({
-    queryKey: ['menu-suggestions', `?hostelBlock=${user?.hostelBlock || ''}&forDate=${dateString}`],
-    enabled: !!user?.hostelBlock
+    queryKey: ['menu-suggestions', `?hostelBlock=${encodeURIComponent(selectedHostel)}&forDate=${dateString}`],
+    enabled: !!selectedHostel
   });
 
   const resetForm = () => {
@@ -261,7 +270,7 @@ export default function ManageMenuScreen() {
   };
 
   const handleSubmit = async () => {
-    if (!user?.hostelBlock) { Alert.alert("Error", "You are not assigned to a hostel"); return; }
+    if (!selectedHostel.trim()) { Alert.alert("Error", "Enter a campus block to manage"); return; }
 
     // Check if at least one meal has items
     const hasData = Object.values(dailyData).some(d => d.items.trim().length > 0);
@@ -285,7 +294,7 @@ export default function ManageMenuScreen() {
           menuItems: menuItemsArray,
           isSpecial: data.isSpecial,
           specialNote: data.isSpecial ? data.specialNote : undefined,
-          hostelBlock: user.hostelBlock,
+          hostelBlock: selectedHostel.trim(),
           isDefault: data.isDefault,
           dayOfWeek: selectedDate.getDay()
         };
@@ -324,8 +333,24 @@ export default function ManageMenuScreen() {
     <ThemedView style={styles.container}>
       <FloatingBackground primaryColor={Colors.secondary.main} secondaryColor={Colors.primary.main} />
 
+      <View style={{ marginTop: headerHeight + Spacing.md, marginHorizontal: Spacing.lg, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
+        <TextInput
+          value={hostelDraft}
+          onChangeText={setHostelDraft}
+          placeholder="Campus block or residence"
+          placeholderTextColor={theme.textSecondary}
+          accessibilityLabel="Campus block or residence to manage"
+          style={{ flex: 1, minHeight: 48, borderRadius: BorderRadius.md, paddingHorizontal: Spacing.md, backgroundColor: theme.backgroundSecondary, color: theme.text }}
+        />
+        <Button onPress={() => {
+          const value = hostelDraft.trim();
+          if (!value) return Alert.alert("Enter a block", "Provide a campus block or residence name.");
+          setSelectedHostel(value);
+        }}>Apply</Button>
+      </View>
+
       {/* Modern Status Hub Widget */}
-      <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary, marginTop: headerHeight + Spacing.lg }]}>
+      <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary, marginTop: Spacing.md }]}>
         <View style={styles.hubLeft}>
           <View style={styles.hubDateWrap}>
             <ThemedText style={styles.hubTime}>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</ThemedText>

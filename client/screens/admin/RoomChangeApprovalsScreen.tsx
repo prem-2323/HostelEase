@@ -92,14 +92,14 @@ export default function RoomChangeApprovalsScreen() {
     const [adminRemarks, setAdminRemarks] = useState("");
 
     const { data: requests, isLoading } = useQuery({
-        queryKey: ['/room-change-requests/hostel', user?.hostelBlock],
-        enabled: !!user?.hostelBlock,
+        queryKey: ['/room-change-requests/hostel', 'all'],
+        enabled: !!user,
     });
 
     // Check availability of the requested room when modal is open
     const { data: targetRoom, isFetching: isCheckingRoom } = useQuery({
-        queryKey: ["/rooms", selectedRequest?.requestedRoom, user?.hostelBlock],
-        enabled: !!selectedRequest?.requestedRoom && showModal,
+        queryKey: ["/rooms", selectedRequest?.requestedRoom, selectedRequest?.hostelBlock],
+        enabled: !!selectedRequest?.requestedRoom && !!selectedRequest?.hostelBlock && showModal,
         retry: false
     });
 

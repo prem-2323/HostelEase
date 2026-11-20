@@ -21,46 +21,46 @@ router.get("/admin", authMiddleware, async (req: any, res) => {
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
 
-        const adminBlock = req.user.hostelBlock;
         const now = new Date();
         const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
-        const students = await User.find({ role: "student", hostelBlock: adminBlock }).select("_id name registerId roomNumber phone");
+        const students = await User.find({ role: "student" }).select("_id name registerId roomNumber phone hostelBlock");
         const studentIds = students.map(s => s._id);
 
         const [attendancesToday, approvedLeavesToday, hostelSettings, pendingLeaveCount, openComplaintCount, recentSuggestions, pendingRoomChanges, rooms] = await Promise.all([
             Attendance.find({ userId: { $in: studentIds }, date: { $gte: todayStart, $lte: todayEnd }, isPresent: true }),
             LeaveRequest.find({
                 status: "approved",
-                hostelBlock: adminBlock,
                 fromDate: { $lte: todayEnd },
                 toDate: { $gte: todayStart }
             }),
-            HostelSettings.findOne({ hostelBlock: adminBlock }),
-            LeaveRequest.countDocuments({ status: "pending", hostelBlock: adminBlock }),
-            Complaint.countDocuments({ status: { $ne: "resolved" }, hostelBlock: adminBlock }),
-            MenuSuggestion.find({ hostelBlock: adminBlock }).sort({ createdAt: -1 }).limit(3),
-            RoomChangeRequest.countDocuments({ status: "pending", hostelBlock: adminBlock }),
-            Room.find({ hostelBlock: adminBlock }).lean()
+            HostelSettings.find({}),
+            LeaveRequest.countDocuments({ status: "pending" }),
+            Complaint.countDocuments({ status: { $ne: "resolved" } }),
+            MenuSuggestion.find({}).sort({ createdAt: -1 }).limit(3),
+            RoomChangeRequest.countDocuments({ status: "pending" }),
+            Room.find({}).lean()
         ]);
 
-        const presentIds = new Set(attendancesToday.map(a => a.userId.toString()));
-        const isHostelLeaveToday = hostelSettings &&
-            hostelSettings.leaveWindowLabel &&
-            hostelSettings.leaveWindowFrom &&
-            hostelSettings.leaveWindowTo &&
-            todayEnd >= new Date(new Date(hostelSettings.leaveWindowFrom).setHours(0, 0, 0, 0)) &&
-            todayStart <= new Date(new Date(hostelSettings.leaveWindowTo).setHours(23, 59, 59, 999));
+        const activeHolidaySettings = hostelSettings.filter(setting =>
+            setting.leaveWindowLabel &&
+            setting.leaveWindowFrom &&
+            setting.leaveWindowTo &&
+            todayEnd >= new Date(new Date(setting.leaveWindowFrom).setHours(0, 0, 0, 0)) &&
+            todayStart <= new Date(new Date(setting.leaveWindowTo).setHours(23, 59, 59, 999))
+        );
+        const holidayBlocks = new Set(activeHolidaySettings.map(setting => setting.hostelBlock));
 
-        const isHolidayToday = !!isHostelLeaveToday;
+        const presentIds = new Set(attendancesToday.map(a => a.userId.toString()));
+        const isHolidayToday = activeHolidaySettings.length > 0;
         const absentStudents: any[] = [];
         const leaveStudents: any[] = [];
 
         students.forEach(student => {
             if (!presentIds.has(student._id.toString())) {
                 const isOnApprovedLeave = approvedLeavesToday.some(l => l.userId.toString() === student._id.toString());
-                if (isOnApprovedLeave || isHolidayToday) {
+                if (isOnApprovedLeave || holidayBlocks.has(student.hostelBlock || "")) {
                     leaveStudents.push(student);
                 } else {
                     absentStudents.push(student);
@@ -93,7 +93,7 @@ router.get("/admin", authMiddleware, async (req: any, res) => {
             totalRoomsCount,
             vacantRoomsCount,
             isHoliday: isHolidayToday,
-            holidayLabel: isHostelLeaveToday ? (hostelSettings?.leaveWindowLabel || "LEAVE") : ""
+            holidayLabel: activeHolidaySettings.map(setting => setting.leaveWindowLabel).filter(Boolean).join(", ")
         });
     } catch (error) {
         console.error("Error fetching admin stats:", error);

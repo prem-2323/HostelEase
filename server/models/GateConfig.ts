@@ -1,6 +1,7 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
 export interface IGateConfig extends Document {
+  institutionId: mongoose.Types.ObjectId;
   gateNumber: number;
   gateCode: string;
   assigned: boolean;
@@ -13,10 +14,8 @@ const GateConfigSchema = new Schema<IGateConfig>(
     gateNumber: {
       type: Number,
       required: true,
-      unique: true,
       min: 1,
       max: 11,
-      index: true,
     },
     gateCode: {
       type: String,
@@ -34,5 +33,7 @@ const GateConfigSchema = new Schema<IGateConfig>(
     timestamps: true,
   }
 );
+
+GateConfigSchema.index({ institutionId: 1, gateNumber: 1 }, { unique: true });
 
 export default mongoose.models.GateConfig || mongoose.model<IGateConfig>('GateConfig', GateConfigSchema);

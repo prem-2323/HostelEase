@@ -1,6 +1,8 @@
 node_modules/
 .expo/
 dist/
+/server_dist/
+/work/
 web-build/
 .env
 .DS_Store

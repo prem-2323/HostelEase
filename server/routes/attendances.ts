@@ -4,6 +4,7 @@ import User from '../models/User';
 import HostelSettings from '../models/HostelSettings';
 import LeaveRequest from '../models/LeaveRequest';
 import StudentGateState from '../models/StudentGateState';
+import Institution from '../models/Institution';
 import { authMiddleware } from '../middleware/auth';
 import ExcelJS from 'exceljs';
 import { validateAttendanceTimeWindow, getFormattedISTTime } from '../utils/timezone';
@@ -11,7 +12,7 @@ import { validateAttendanceTimeWindow, getFormattedISTTime } from '../utils/time
 
 const router = express.Router();
 
-// Get all attendances (Admin view - Scoped by Block)
+// Get all attendances in this institution
 router.get('/', authMiddleware, async (req: any, res) => {
   try {
     // Fetch latest user data to ensure valid hostelBlock
@@ -22,11 +23,7 @@ router.get('/', authMiddleware, async (req: any, res) => {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    // Admin sees only attendances from their block
-    const studentsInBlock = await (await import('../models/User')).default.find({ hostelBlock: admin.hostelBlock }).select('_id');
-    const studentIds = studentsInBlock.map(s => s._id);
-
-    const attendances = await Attendance.find({ userId: { $in: studentIds } })
+    const attendances = await Attendance.find({})
       .populate('userId', 'name registerId hostelBlock')
       .sort({ markedAt: -1 })
       .lean();
@@ -40,14 +37,10 @@ router.get('/', authMiddleware, async (req: any, res) => {
 // Get attendances by user
 router.get('/user/:userId', authMiddleware, async (req: any, res) => {
   try {
-    // Security: Only own data or admin of same block
+    // Security: only own data or an administrator in this institution
     if (req.params.userId !== req.user.id) {
       if (req.user.role?.toLowerCase() !== 'admin') return res.status(403).json({ error: 'Unauthorized' });
 
-      const targetUser = await User.findById(req.params.userId);
-      if (!targetUser || targetUser.hostelBlock !== req.user.hostelBlock) {
-        return res.status(403).json({ error: 'Unauthorized block access' });
-      }
     }
 
     const attendances = await Attendance.find({ userId: req.params.userId });
@@ -66,10 +59,6 @@ router.get('/check/:userId/:date', authMiddleware, async (req: any, res) => {
     if (userId !== req.user.id) {
       if (req.user.role?.toLowerCase() !== 'admin') return res.status(403).json({ error: 'Unauthorized' });
 
-      const targetUser = await User.findById(userId);
-      if (!targetUser || targetUser.hostelBlock !== req.user.hostelBlock) {
-        return res.status(403).json({ error: 'Unauthorized block access' });
-      }
     }
 
     const startOfDay = new Date(date);
@@ -97,7 +86,7 @@ router.get('/check/:userId/:date', authMiddleware, async (req: any, res) => {
   }
 });
 
-// Get attendance by date (Admin - Scoped by Block)
+// Get attendance by date (institution administrator)
 router.get('/date/:date', authMiddleware, async (req: any, res) => {
   try {
     const admin = await User.findById(req.user.id);
@@ -113,20 +102,16 @@ router.get('/date/:date', authMiddleware, async (req: any, res) => {
 
     const isHoliday = false; // Removed automatic weekend holiday logic
 
-    const students = await User.find({ role: 'student', hostelBlock: admin.hostelBlock }).select('name registerId hostelBlock');
+    const students = await User.find({ role: 'student' }).select('name registerId hostelBlock');
     const attendances = await Attendance.find({
       date: { $gte: startOfDay, $lte: endOfDay },
       userId: { $in: students.map(s => s._id) }
     }).lean();
 
-    const hSettings = await HostelSettings.findOne({ hostelBlock: admin.hostelBlock }).lean() as any;
-    const isHostelLeave = hSettings && hSettings.leaveWindowLabel && hSettings.leaveWindowFrom && hSettings.leaveWindowTo &&
-      endOfDay >= new Date(new Date(hSettings.leaveWindowFrom).setHours(0, 0, 0, 0)) &&
-      startOfDay <= new Date(new Date(hSettings.leaveWindowTo).setHours(23, 59, 59, 999));
+    const hSettings = await HostelSettings.find({}).lean() as any[];
 
     const approvedLeaves = await LeaveRequest.find({
       status: 'approved',
-      hostelBlock: admin.hostelBlock, // Added for strict isolation & efficiency
       fromDate: { $lte: endOfDay },
       toDate: { $gte: startOfDay }
     }).select('userId').lean();
@@ -134,7 +119,10 @@ router.get('/date/:date', authMiddleware, async (req: any, res) => {
     const result = students.reduce((acc: any[], student) => {
       const studentAttendances = attendances.filter(a => a.userId.toString() === student._id.toString());
       const isOnApprovedLeave = approvedLeaves.some(l => l.userId.toString() === student._id.toString());
-      const studentIsOnLeave = isOnApprovedLeave || isHostelLeave;
+      const blockSettings = hSettings.find(setting => setting.hostelBlock === student.hostelBlock);
+      const isHostelLeave = blockSettings && blockSettings.leaveWindowLabel && blockSettings.leaveWindowFrom && blockSettings.leaveWindowTo &&
+        endOfDay >= new Date(new Date(blockSettings.leaveWindowFrom).setHours(0, 0, 0, 0)) &&
+        startOfDay <= new Date(new Date(blockSettings.leaveWindowTo).setHours(23, 59, 59, 999));
 
       ['morning', 'afternoon'].forEach(session => {
         const existing = studentAttendances.find(a => a.session === session);
@@ -187,12 +175,11 @@ router.get("/today", authMiddleware, async (req: any, res) => {
     const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const endOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999);
 
-    // Get student IDs in admin's block
-    const studentIdsInBlock = await User.distinct('_id', { role: 'student', hostelBlock: admin.hostelBlock });
+    const studentIdsInInstitution = await User.distinct('_id', { role: 'student' });
 
     const attendances = await Attendance.find({
       date: { $gte: startOfDay, $lte: endOfDay },
-      userId: { $in: studentIdsInBlock }
+      userId: { $in: studentIdsInInstitution }
     }).populate("userId", "name registerId hostelBlock");
 
     res.json(attendances);
@@ -202,9 +189,12 @@ router.get("/today", authMiddleware, async (req: any, res) => {
 });
 
 // Get simple stats for a specific user
-router.get("/stats/:userId", authMiddleware, async (req, res) => {
+router.get("/stats/:userId", authMiddleware, async (req: any, res) => {
   try {
     const { userId } = req.params;
+    if (String(userId) !== String(req.user.id) && req.user.role?.toLowerCase() !== 'admin') {
+      return res.status(403).json({ error: "You can only view your own attendance stats." });
+    }
     const mongoose = (await import('mongoose')).default;
 
     const user = await User.findById(userId);
@@ -274,8 +264,6 @@ router.get("/stats/:userId", authMiddleware, async (req, res) => {
   }
 });
 
-// @ts-ignore - config path exists
-import { HOSTEL_LOCATIONS } from '../config/hostels';
 import { getFaceEmbedding, calculateSimilarity } from '../services/faceRecognition';
 
 function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -293,31 +281,14 @@ function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): nu
   return R * c; // in metres
 }
 
-function isPointInPolygon(
-  lat: number,
-  lon: number,
-  polygon: Array<{ latitude: number; longitude: number }>
-): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const xi = polygon[i].latitude;
-    const yi = polygon[i].longitude;
-    const xj = polygon[j].latitude;
-    const yj = polygon[j].longitude;
-
-    const intersect =
-      yi > lon !== yj > lon &&
-      lat < ((xj - xi) * (lon - yi)) / (yj - yi) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
 // Mark attendance with Triple Verification
-router.post('/', authMiddleware, async (req, res) => {
+router.post('/', authMiddleware, async (req: any, res) => {
 
   try {
-    const { userId, date, isPresent, photoUrl, latitude, longitude, reason, selectedHostel } = req.body;
+    const { userId, date, isPresent, photoUrl, latitude, longitude, reason } = req.body;
+    if (req.user?.role?.toLowerCase() !== 'student' || String(req.user.id) !== String(userId)) {
+      return res.status(403).json({ error: 'Students can only mark their own attendance.' });
+    }
 
     // 0. Sanitize photoUrl - remove double prefixes
     let sanitizedPhotoUrl = photoUrl;
@@ -383,49 +354,37 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: `Attendance already marked for ${session} session today.` });
     }
 
-    // 2. Validate GPS (Geofencing) - Strict Enforcement: Students can ONLY mark for their own block
-    const hostelToValidate = user.hostelBlock; // Ignore selectedHostel for security
-    const hostelConfig = HOSTEL_LOCATIONS[hostelToValidate];
-
-    console.log(`📍 Geofencing check for ${hostelToValidate}`);
-    console.log(`   User location: ${latitude}, ${longitude}`);
-    console.log(`   Hostel center: ${hostelConfig?.center?.latitude}, ${hostelConfig?.center?.longitude}`);
-    console.log(`   Hostel radius: ${hostelConfig?.radius}m`);
-
-    // Skip geofencing for web/testing
-    const isWebTest = latitude === "web" || latitude === undefined || longitude === undefined;
-
-    if (hostelConfig && latitude && longitude && !isWebTest) {
-      let isInside = false;
-
-      if (hostelConfig.radius && hostelConfig.center) {
-        const distance = getDistance(
-          parseFloat(latitude),
-          parseFloat(longitude),
-          hostelConfig.center.latitude,
-          hostelConfig.center.longitude
-        );
-        console.log(`📍 Distance from center: ${distance.toFixed(2)}m (Max: ${hostelConfig.radius}m)`);
-        console.log(`   ${distance <= hostelConfig.radius ? '✅ INSIDE' : '❌ OUTSIDE'} geofence`);
-        isInside = distance <= hostelConfig.radius;
-      } else {
-        isInside = isPointInPolygon(
-          parseFloat(latitude),
-          parseFloat(longitude),
-          hostelConfig.points
-        );
-        console.log(`   Polygon check: ${isInside ? '✅ INSIDE' : '❌ OUTSIDE'}`);
-      }
-
-      if (!isInside) {
-        return res.status(400).json({
-          error: `Location validation failed. You are outside ${hostelToValidate} boundaries.`
+    // 2. Validate GPS against this institution's campus boundary.
+    if (isPresent) {
+      const institution = await Institution.findById(req.user.institutionId).select('geofence');
+      const geofence = institution?.geofence;
+      if (!geofence) {
+        return res.status(409).json({
+          error: 'Campus location is not configured. Ask your institution administrator to set it.',
+          code: 'CAMPUS_GEOFENCE_NOT_CONFIGURED',
         });
       }
-    } else if (!isWebTest) {
-      console.log(`⏭️ Skipping geofencing check for web/test environment`);
-    } else if (!hostelConfig && isPresent) {
-      console.warn(`No coordinates configured for hostel: ${hostelToValidate}`);
+
+      const userLatitude = Number(latitude);
+      const userLongitude = Number(longitude);
+      if (
+        !Number.isFinite(userLatitude) || userLatitude < -90 || userLatitude > 90 ||
+        !Number.isFinite(userLongitude) || userLongitude < -180 || userLongitude > 180
+      ) {
+        return res.status(400).json({ error: 'A valid GPS location is required to mark attendance.' });
+      }
+
+      const distance = getDistance(
+        userLatitude,
+        userLongitude,
+        geofence.latitude,
+        geofence.longitude
+      );
+      if (distance > geofence.radiusMeters) {
+        return res.status(400).json({
+          error: `Location validation failed. You are outside the ${institution.name} campus boundary.`,
+        });
+      }
     }
 
     // 3. Face Verification using FaceNet (JS-based)
@@ -492,7 +451,7 @@ router.post('/', authMiddleware, async (req, res) => {
   }
 });
 
-// Update attendance (Admin - Scoped by Block)
+// Update attendance (institution administrator)
 router.put('/:id', authMiddleware, async (req: any, res) => {
   try {
     // Fetch latest user data to ensure valid hostelBlock
@@ -503,16 +462,11 @@ router.put('/:id', authMiddleware, async (req: any, res) => {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    // Get the attendance record and verify it belongs to admin's block
+    // Tenant middleware scopes this lookup to the administrator's institution.
     const attendance = await Attendance.findById(req.params.id).populate('userId', 'hostelBlock');
 
     if (!attendance) {
       return res.status(404).json({ error: 'Attendance not found' });
-    }
-
-    // Verify the student belongs to admin's block
-    if ((attendance.userId as any).hostelBlock !== admin.hostelBlock) {
-      return res.status(403).json({ error: 'Unauthorized to update attendance from another block' });
     }
 
     const updated = await Attendance.findByIdAndUpdate(req.params.id, req.body, { new: true });
@@ -532,12 +486,12 @@ router.delete('/today/:userId', authMiddleware, async (req: any, res) => {
     const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const endOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999);
 
-    // Security check: Only own delete or admin of same block
+    // Security check: only own delete or an institution administrator
     const targetUser = await User.findById(userId);
     if (!targetUser) return res.status(404).json({ error: 'User not found' });
 
     if (userId !== req.user.id) {
-      if (req.user.role?.toLowerCase() !== 'admin' || req.user.hostelBlock !== targetUser.hostelBlock) {
+      if (req.user.role?.toLowerCase() !== 'admin') {
         return res.status(403).json({ error: 'Unauthorized to delete attendance' });
       }
     }
@@ -562,6 +516,9 @@ router.delete('/user/:userId/date/:date', authMiddleware, async (req, res) => {
 
   try {
     const { userId, date } = req.params;
+    if (String(userId) !== String((req as any).user?.id) && (req as any).user?.role?.toLowerCase() !== 'admin') {
+      return res.status(403).json({ error: 'You can only delete your own attendance.' });
+    }
     const startOfDay = new Date(date);
     startOfDay.setHours(0, 0, 0, 0);
     const endOfDay = new Date(date);
@@ -638,8 +595,8 @@ router.get('/export-excel', authMiddleware, async (req: any, res) => {
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
 
-    // 1. Fetch Data Scoped to Admin's Block
-    const students = await User.find({ role: 'student', hostelBlock: admin.hostelBlock }).sort({ name: 1 });
+    // Institution scope comes from tenant middleware; include every block.
+    const students = await User.find({ role: 'student' }).sort({ name: 1 });
     const studentIds = students.map(s => s._id);
 
     const attendances = await Attendance.find({
@@ -651,9 +608,7 @@ router.get('/export-excel', authMiddleware, async (req: any, res) => {
       status: 'approved'
     }).lean();
 
-    const hostelSettings = await HostelSettings.findOne({
-      hostelBlock: admin.hostelBlock
-    }).lean();
+    const hostelSettings = await HostelSettings.find({}).lean();
 
     // Get range of last 30 days
     const dateRange: Date[] = [];
@@ -699,9 +654,10 @@ router.get('/export-excel', authMiddleware, async (req: any, res) => {
           new Date(date.getTime() + 86399999) >= new Date(new Date(l.fromDate).setHours(0, 0, 0, 0)) &&
           date <= new Date(new Date(l.toDate).setHours(23, 59, 59, 999))
         );
-        const isHostelLeave = (hostelSettings as any) && (hostelSettings as any).leaveWindowLabel && (hostelSettings as any).leaveWindowFrom && (hostelSettings as any).leaveWindowTo &&
-          new Date(date.getTime() + 86399999) >= new Date(new Date((hostelSettings as any).leaveWindowFrom).setHours(0, 0, 0, 0)) &&
-          date <= new Date(new Date((hostelSettings as any).leaveWindowTo).setHours(23, 59, 59, 999));
+        const blockSettings = hostelSettings.find(setting => setting.hostelBlock === student.hostelBlock) as any;
+        const isHostelLeave = blockSettings && blockSettings.leaveWindowLabel && blockSettings.leaveWindowFrom && blockSettings.leaveWindowTo &&
+          new Date(date.getTime() + 86399999) >= new Date(new Date(blockSettings.leaveWindowFrom).setHours(0, 0, 0, 0)) &&
+          date <= new Date(new Date(blockSettings.leaveWindowTo).setHours(23, 59, 59, 999));
         const isLeaveDay = isOnApprovedLeave || isHostelLeave;
 
         // Morning

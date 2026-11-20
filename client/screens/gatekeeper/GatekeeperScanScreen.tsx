@@ -24,6 +24,7 @@ import { gateApiRequest } from "@/lib/gate-api";
 import { BorderRadius, Colors, Shadows, Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/useTheme";
 import { FloatingBackground } from "@/components/FloatingBackground";
+import { InstitutionWorkspaceCard } from "@/components/InstitutionWorkspaceCard";
 
 const { width } = Dimensions.get("window");
 
@@ -363,6 +364,8 @@ export default function GatekeeperScanScreen() {
           <ThemedText type="h1" style={styles.title}>Verification Terminal</ThemedText>
           <ThemedText type="body" secondary>Scan or manually enter student verification token</ThemedText>
         </View>
+
+        <InstitutionWorkspaceCard />
 
         <View style={[styles.modeToggle, { backgroundColor: theme.backgroundSecondary }]}>
           {(["exit", "campus", "hostel"] as const).map((m) => (

@@ -2,28 +2,38 @@ import GatePass from '../models/GatePass';
 import StudentGateState from '../models/StudentGateState';
 import GateLog from '../models/GateLog';
 import CurfewConfig from '../models/CurfewConfig';
+import Institution from '../models/Institution';
+import { getCurrentInstitutionId, runWithInstitutionScope } from '../tenancy/tenantScope';
 import { GATE_CAMPUS_CUTOFF_HOUR, GATE_CAMPUS_CUTOFF_MINUTE, GATE_CURFEW_CHECK_INTERVAL_MS } from '../config/gate';
 
 let intervalRef: NodeJS.Timeout | null = null;
-let configCache: { curfewHour: number; curfewMinute: number } | null = null;
-let configCacheAt = 0;
+const configCache = new Map<
+  string,
+  { value: { curfewHour: number; curfewMinute: number }; cachedAt: number }
+>();
 
 async function getCurfewConfig(): Promise<{ curfewHour: number; curfewMinute: number }> {
   const now = Date.now();
-  if (configCache && now - configCacheAt < 60_000) {
-    return configCache;
+  const institutionId = getCurrentInstitutionId();
+  if (!institutionId) {
+    throw new Error("Institution context is required for curfew settings.");
+  }
+  const cacheKey = String(institutionId);
+  const cached = configCache.get(cacheKey);
+  if (cached && now - cached.cachedAt < 60_000) {
+    return cached.value;
   }
 
   const config = await CurfewConfig.findOne({ key: 'default' })
     .select('curfewHour curfewMinute')
     .lean<{ curfewHour: number; curfewMinute: number }>();
 
-  configCache = {
+  const value = {
     curfewHour: config?.curfewHour ?? GATE_CAMPUS_CUTOFF_HOUR,
     curfewMinute: config?.curfewMinute ?? GATE_CAMPUS_CUTOFF_MINUTE,
   };
-  configCacheAt = now;
-  return configCache;
+  configCache.set(cacheKey, { value, cachedAt: now });
+  return value;
 }
 
 function getCutoffDate(now: Date, curfewHour: number, curfewMinute: number): Date {
@@ -65,7 +75,7 @@ async function lockStateAndPass(userId: string, gatePassId: string, reason: stri
   console.warn(`🚨 Curfew lock: user=${userId}, gatePassId=${gatePassId}, reason=${reason}`);
 }
 
-export async function runCurfewMonitorCycle(): Promise<void> {
+async function runInstitutionCurfewMonitorCycle(): Promise<void> {
   const now = new Date();
   const config = await getCurfewConfig();
   const cutoff = getCutoffDate(now, config.curfewHour, config.curfewMinute);
@@ -100,6 +110,20 @@ export async function runCurfewMonitorCycle(): Promise<void> {
       if (activePass && !activePass.enteredHostelAt) {
         await lockStateAndPass(state.userId.toString(), activePass.gatePassId, 'INSIDE_CAMPUS_AFTER_CURFEW_WITHOUT_HOSTEL_ENTRY');
       }
+    }
+  }
+}
+
+export async function runCurfewMonitorCycle(): Promise<void> {
+  const institutions = await Institution.find({ isActive: true }).select("_id");
+  for (const institution of institutions) {
+    try {
+      await runWithInstitutionScope(
+        institution._id,
+        runInstitutionCurfewMonitorCycle
+      );
+    } catch (error) {
+      console.error("Curfew monitor institution cycle failed:", error);
     }
   }
 }

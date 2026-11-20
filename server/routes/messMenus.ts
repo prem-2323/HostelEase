@@ -4,11 +4,13 @@ import { authMiddleware } from '../middleware/auth';
 
 const router = express.Router();
 
-// Get all mess menus (Scoped by Block)
+// Admins can select one block or review menus across their institution.
 router.get('/', authMiddleware, async (req: any, res) => {
   try {
-    const { hostelBlock } = req.user;
-    const menus = await MessMenu.find({ hostelBlock }).sort({ date: 1 });
+    const requestedBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : '';
+    const hostelBlock = requestedBlock || (req.user.role?.toLowerCase() === 'admin' ? undefined : req.user.hostelBlock);
+    const query = hostelBlock ? { hostelBlock } : {};
+    const menus = await MessMenu.find(query).sort({ date: 1 });
     res.json(menus);
   } catch (error) {
     res.status(500).json({ error: 'Server error' });
@@ -19,7 +21,12 @@ router.get('/', authMiddleware, async (req: any, res) => {
 router.get('/:date', authMiddleware, async (req: any, res) => {
   try {
     const date = new Date(req.params.date);
-    const { hostelBlock } = req.user;
+    const requestedBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : '';
+    const hostelBlock = requestedBlock || (req.user.role?.toLowerCase() === 'admin' ? undefined : req.user.hostelBlock);
+    if (!hostelBlock && req.user.role?.toLowerCase() !== 'admin') {
+      return res.status(400).json({ error: 'Your account is not assigned to a campus block' });
+    }
+    const blockFilter = hostelBlock ? { hostelBlock } : {};
 
     // 1. Fetch specific menus for this date
     const specificMenus = await MessMenu.find({
@@ -27,25 +34,23 @@ router.get('/:date', authMiddleware, async (req: any, res) => {
         $gte: new Date(date.setHours(0, 0, 0, 0)),
         $lte: new Date(date.setHours(23, 59, 59, 999))
       },
-      hostelBlock
+      ...blockFilter
     });
 
-    const foundMealTypes = specificMenus.map(m => m.mealType);
     const allMealTypes: ('breakfast' | 'lunch' | 'dinner')[] = ['breakfast', 'lunch', 'dinner'];
-    const missingMealTypes = allMealTypes.filter(type => !foundMealTypes.includes(type));
-
     let finalMenus = [...specificMenus];
 
-    // 2. If some meal types are missing, fetch defaults for them
-    if (missingMealTypes.length > 0) {
+    // 2. Fill missing block/meal slots with defaults.
+    if (allMealTypes.length > 0) {
       const dayOfWeek = new Date(req.params.date).getDay();
       const defaultMenus = await MessMenu.find({
         isDefault: true,
         dayOfWeek,
-        hostelBlock,
-        mealType: { $in: missingMealTypes }
+        ...blockFilter,
+        mealType: { $in: allMealTypes }
       });
-      finalMenus = [...finalMenus, ...defaultMenus];
+      const foundSlots = new Set(specificMenus.map(menu => `${menu.hostelBlock}|${menu.mealType}`));
+      finalMenus = [...finalMenus, ...defaultMenus.filter(menu => !foundSlots.has(`${menu.hostelBlock}|${menu.mealType}`))];
     }
 
     // Sort to maintain consistency
@@ -68,12 +73,14 @@ router.post('/', authMiddleware, async (req: any, res) => {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    const { hostelBlock } = req.user;
+    const requestedBlock = typeof req.body.hostelBlock === 'string' ? req.body.hostelBlock.trim() : '';
+    const hostelBlock = requestedBlock || req.user.hostelBlock;
+    if (!hostelBlock) return res.status(400).json({ error: 'A campus block is required' });
 
     // Force specific fields for security
     const menuData = {
       ...req.body,
-      hostelBlock // Ensure it's the admin's block
+      hostelBlock
     };
 
     const menu = new MessMenu(menuData);
@@ -91,9 +98,8 @@ router.put('/:id', authMiddleware, async (req: any, res) => {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    // Ensure Admin can only edit their block's menu
     const menu = await MessMenu.findOneAndUpdate(
-      { _id: req.params.id, hostelBlock: req.user.hostelBlock },
+      { _id: req.params.id },
       req.body,
       { new: true }
     );
@@ -115,8 +121,7 @@ router.delete('/:id', authMiddleware, async (req: any, res) => {
     }
 
     const menu = await MessMenu.findOneAndDelete({
-      _id: req.params.id,
-      hostelBlock: req.user.hostelBlock
+      _id: req.params.id
     });
 
     if (!menu) {

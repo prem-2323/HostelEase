@@ -20,6 +20,7 @@ import Animated, {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Platform } from 'react-native';
 import { FloatingBackground } from "@/components/FloatingBackground";
+import { InstitutionWorkspaceCard } from "@/components/InstitutionWorkspaceCard";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -254,6 +255,8 @@ export default function AdminDashboardScreen() {
           </View>
         </View>
 
+        <InstitutionWorkspaceCard showStaffInvite />
+
         {/* Modern Status Hub Widget */}
         <Animated.View entering={FadeInDown.delay(50)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary }]}>
           <View style={styles.hubLeft}>
@@ -270,7 +273,7 @@ export default function AdminDashboardScreen() {
                 SYSTEM ONLINE
               </ThemedText>
             </View>
-            <ThemedText type="caption" secondary>Hostel Command Center</ThemedText>
+            <ThemedText type="caption" secondary>Institution Command Center</ThemedText>
           </View>
         </Animated.View>
 

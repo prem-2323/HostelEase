@@ -21,16 +21,25 @@ export default function ManageLeaveWindowScreen() {
     const { theme } = useTheme();
     const { user } = useAuth();
     const queryClient = useQueryClient();
+    const [selectedBlock, setSelectedBlock] = useState(user?.hostelBlock || "Main Campus");
+    const [blockDraft, setBlockDraft] = useState(user?.hostelBlock || "Main Campus");
     const [label, setLabel] = useState("");
     const [fromDate, setFromDate] = useState(new Date());
     const [toDate, setToDate] = useState(new Date());
     const [showFromPicker, setShowFromPicker] = useState(false);
     const [showToPicker, setShowToPicker] = useState(false);
 
+    useEffect(() => {
+        if (user?.hostelBlock) {
+            setSelectedBlock(user.hostelBlock);
+            setBlockDraft(user.hostelBlock);
+        }
+    }, [user?.hostelBlock]);
+
     const { data: settingsData, isLoading } = useQuery({
-        queryKey: ['hostel-settings', user?.hostelBlock],
+        queryKey: ['hostel-settings', selectedBlock],
         queryFn: getQueryFn({ on401: 'throw' }),
-        enabled: !!user?.hostelBlock,
+        enabled: !!selectedBlock,
     });
 
     const settings = settingsData as any;
@@ -45,7 +54,7 @@ export default function ManageLeaveWindowScreen() {
 
     const updateSettingsMutation = useMutation({
         mutationFn: async (data: any) => {
-            const response = await apiRequest("PUT", `/hostel-settings/${user?.hostelBlock}`, data);
+            const response = await apiRequest("PUT", `/hostel-settings/${encodeURIComponent(selectedBlock)}`, data);
             if (!response.ok) throw new Error("Failed to update");
             return response.json();
         },
@@ -91,7 +100,22 @@ export default function ManageLeaveWindowScreen() {
                 <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: headerHeight + Spacing.lg, paddingBottom: tabBarHeight + 100 }]}>
                     <View style={[styles.card, { backgroundColor: theme.backgroundDefault }]}>
                         <ThemedText type="h3" style={styles.title}>Configure Holiday Window</ThemedText>
-                        <ThemedText secondary style={styles.subtitle}>Set the official holiday dates for {user?.hostelBlock}. This will be visible to all students in your hostel.</ThemedText>
+            <ThemedText secondary style={styles.subtitle}>Set leave dates for a campus block or residence in your institution.</ThemedText>
+            <View style={{ flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.lg }}>
+                <TextInput
+                    style={[styles.input, { flex: 1, backgroundColor: theme.backgroundSecondary, color: theme.text }]}
+                    value={blockDraft}
+                    onChangeText={setBlockDraft}
+                    placeholder="Campus block or residence"
+                    placeholderTextColor={theme.textSecondary}
+                    accessibilityLabel="Campus block for holiday settings"
+                />
+                <Button onPress={() => {
+                    const value = blockDraft.trim();
+                    if (!value) return Alert.alert("Enter a block", "Provide a campus block or residence name.");
+                    setSelectedBlock(value);
+                }}>Apply</Button>
+            </View>
                         <View style={styles.form}>
                             <View style={styles.inputGroup}>
                                 <ThemedText type="bodySmall" secondary style={styles.label}>Holiday Label</ThemedText>

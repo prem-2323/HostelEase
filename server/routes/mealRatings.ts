@@ -77,10 +77,11 @@ router.get('/admin/stats', authMiddleware, async (req: any, res) => {
             return res.status(403).json({ error: 'Admin only' });
         }
 
-        const { hostelBlock } = req.user;
+        const hostelBlock = typeof req.query.hostelBlock === 'string' ? req.query.hostelBlock.trim() : undefined;
+        const ratingMatch = hostelBlock ? { hostelBlock } : {};
 
         const stats = await MealRating.aggregate([
-            { $match: { hostelBlock } },
+            { $match: ratingMatch },
             {
                 $group: {
                     _id: "$mealType",
@@ -92,7 +93,7 @@ router.get('/admin/stats', authMiddleware, async (req: any, res) => {
 
         // Get top 5 highest rated items (joined with MessMenu to get dish names)
         const topRated = await MealRating.aggregate([
-            { $match: { hostelBlock } },
+            { $match: ratingMatch },
             {
                 $group: {
                     _id: "$menuItemId",

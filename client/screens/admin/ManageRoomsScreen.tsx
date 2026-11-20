@@ -28,7 +28,6 @@ import { Colors, Spacing, BorderRadius, Shadows } from "@/constants/theme";
 import { FloatingBackground } from "@/components/FloatingBackground";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
 import { useAuth } from "@/contexts/AuthContext";
-import { HOSTEL_BLOCKS } from "@/constants/hostels";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { DesignSystem } from "@/theme/designSystem";
@@ -91,9 +90,14 @@ export default function ManageRoomsScreen() {
     const { user } = useAuth();
     const queryClient = useQueryClient();
 
-    const [selectedHostel, setSelectedHostel] = useState(user?.hostelBlock || HOSTEL_BLOCKS[0]);
+    const [selectedHostel, setSelectedHostel] = useState(user?.hostelBlock || "Main Campus");
+    const [newLocationName, setNewLocationName] = useState("");
     const [selectedBlock, setSelectedBlock] = useState("Block A");
     const [showHostelModal, setShowHostelModal] = useState(false);
+    const locationOptions = useMemo(
+        () => Array.from(new Set([selectedHostel, user?.hostelBlock, "Main Campus"].filter(Boolean))) as string[],
+        [selectedHostel, user?.hostelBlock]
+    );
 
     const blockLetter = selectedBlock.split(" ")[1];
 
@@ -251,7 +255,7 @@ export default function ManageRoomsScreen() {
                             SYSTEM ONLINE
                         </ThemedText>
                     </View>
-                    <ThemedText type="caption" secondary>Hostel Inventory Control</ThemedText>
+                            <ThemedText type="caption" secondary>Campus Accommodation</ThemedText>
                 </View>
             </Animated.View>
 
@@ -265,7 +269,7 @@ export default function ManageRoomsScreen() {
                         style={styles.hostelSelectorButton}
                         onPress={() => setShowHostelModal(true)}
                         accessibilityRole="button"
-                        accessibilityLabel="Select hostel"
+                        accessibilityLabel="Select campus, hostel, or residence"
                         android_ripple={{ color: "rgba(255,255,255,0.18)", borderless: false }}
                         hitSlop={8}
                     >
@@ -464,17 +468,37 @@ export default function ManageRoomsScreen() {
                     <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowHostelModal(false)} />
                     <View style={[styles.modalContent, { backgroundColor: theme.backgroundRoot }]}>
                         <View style={styles.modalHeader}>
-                            <ThemedText type="h3">Select Hostel</ThemedText>
+                            <ThemedText type="h3">Choose a location</ThemedText>
                             <Pressable onPress={() => setShowHostelModal(false)}><Feather name="x" size={24} color={theme.text} /></Pressable>
                         </View>
                         <ScrollView style={{ maxHeight: 300 }}>
-                            {HOSTEL_BLOCKS.map((h) => (
+                            {locationOptions.map((h) => (
                                 <Pressable key={h} style={styles.modalItem} onPress={() => { setSelectedHostel(h); setShowHostelModal(false); }}>
                                     <ThemedText style={{ color: selectedHostel === h ? Colors.primary.main : theme.text }}>{h}</ThemedText>
                                     {selectedHostel === h && <Feather name="check" size={20} color={Colors.primary.main} />}
                                 </Pressable>
                             ))}
                         </ScrollView>
+                        <View style={{ flexDirection: "row", gap: Spacing.sm, marginTop: Spacing.md }}>
+                            <TextInput
+                                style={[styles.modalInput, { flex: 1, backgroundColor: theme.backgroundSecondary, color: theme.text }]}
+                                value={newLocationName}
+                                onChangeText={setNewLocationName}
+                                placeholder="Add a campus, block, or residence"
+                                placeholderTextColor={theme.textSecondary}
+                            />
+                            <Button
+                                onPress={() => {
+                                    const locationName = newLocationName.trim();
+                                    if (!locationName) return;
+                                    setSelectedHostel(locationName);
+                                    setNewLocationName("");
+                                    setShowHostelModal(false);
+                                }}
+                            >
+                                Use
+                            </Button>
+                        </View>
                     </View>
                 </View>
             </Modal>

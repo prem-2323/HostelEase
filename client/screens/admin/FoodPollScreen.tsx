@@ -55,6 +55,7 @@ interface FoodItem {
 interface Poll {
   _id: string;
   title: string;
+  hostelBlock?: string;
   description?: string;
   foods: FoodItem[];
   createdAt: string;
@@ -73,6 +74,7 @@ export default function FoodPollScreen() {
   const [showClosePollConfirm, setShowClosePollConfirm] = useState(false);
   const [showViewMode, setShowViewMode] = useState<"votes" | "percentage">("votes");
   const [pollTitle, setPollTitle] = useState("");
+  const [pollBlock, setPollBlock] = useState(user?.hostelBlock || "Main Campus");
   const [foodInput, setFoodInput] = useState("");
   const [selectedPollId, setSelectedPollId] = useState<string | null>(null);
 
@@ -130,10 +132,11 @@ export default function FoodPollScreen() {
 
   // Create poll mutation (admin only)
   const createPollMutation = useMutation({
-    mutationFn: async (data: { title: string; foods: string[] }) => {
+    mutationFn: async (data: { title: string; foods: string[]; hostelBlock: string }) => {
       const res = await apiRequest("POST", "/food-polls", {
         title: data.title,
         foods: data.foods,
+        hostelBlock: data.hostelBlock,
       });
       if (!res.ok) throw new Error("Failed to create poll");
       return res.json();
@@ -143,6 +146,7 @@ export default function FoodPollScreen() {
       setShowCreateModal(false);
       setPollTitle("");
       setFoodInput("");
+      setPollBlock(user?.hostelBlock || "Main Campus");
       setSelectedDay(null);
       setSelectedMeal(null);
       Alert.alert("Success", "Poll created successfully!");
@@ -300,6 +304,10 @@ export default function FoodPollScreen() {
   });
 
   const handleCreatePoll = () => {
+    if (!pollBlock.trim()) {
+      Alert.alert("Campus block required", "Enter the block or residence whose students should receive this poll.");
+      return;
+    }
     if (!pollTitle.trim()) {
       Alert.alert("Error", "Please enter a poll title");
       return;
@@ -315,7 +323,7 @@ export default function FoodPollScreen() {
       return;
     }
 
-    createPollMutation.mutate({ title: pollTitle, foods });
+    createPollMutation.mutate({ title: pollTitle, foods, hostelBlock: pollBlock.trim() });
   };
 
   const handleClosePoll = () => {
@@ -396,7 +404,7 @@ export default function FoodPollScreen() {
                 {poll.title}
               </ThemedText>
               <ThemedText type="caption" secondary>
-                {poll.foods.length} options • {totalVotes} votes
+                {poll.hostelBlock || "Campus-wide"} • {poll.foods.length} options • {totalVotes} votes
               </ThemedText>
             </View>
             {!poll.isActive && (
@@ -889,6 +897,17 @@ export default function FoodPollScreen() {
               <KeyboardAwareScrollViewCompat
                 contentContainerStyle={styles.modalForm}
               >
+                <View>
+                  <ThemedText type="bodySmall" secondary style={styles.label}>Campus block or residence</ThemedText>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: theme.backgroundDefault, color: theme.text, borderColor: theme.border }]}
+                    placeholder="e.g. Main Campus, North Residence"
+                    placeholderTextColor={theme.textSecondary}
+                    value={pollBlock}
+                    onChangeText={setPollBlock}
+                    accessibilityLabel="Campus block for this poll"
+                  />
+                </View>
                 {/* Week Day Tabs */}
                 <View>
                   <ThemedText type="bodySmall" secondary style={[styles.label, { marginBottom: 12 }]}>

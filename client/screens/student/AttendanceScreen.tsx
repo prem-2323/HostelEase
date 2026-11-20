@@ -27,7 +27,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest, getQueryFn } from "@/lib/query-client";
 import { Colors, Spacing, BorderRadius, Shadows } from "@/constants/theme";
 
-import { HOSTEL_LOCATIONS, HostelBoundary } from "@/constants/hostels";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
 
 const { width } = Dimensions.get('window');
@@ -63,28 +62,6 @@ function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): nu
   return R * c; // in metres
 }
 
-// Point-in-polygon algorithm (ray casting)
-// Treats latitude as Y-axis (north-south) and longitude as X-axis (east-west)
-function isPointInPolygon(
-  lat: number,
-  lon: number,
-  polygon: Array<{ latitude: number; longitude: number }>
-): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const xi = polygon[i].longitude; // X-axis = longitude (east-west)
-    const yi = polygon[i].latitude;  // Y-axis = latitude (north-south)
-    const xj = polygon[j].longitude;
-    const yj = polygon[j].latitude;
-
-    const intersect =
-      yi > lat !== yj > lat &&
-      lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
 const getCurrentSession = () => {
   const now = new Date();
   const hours = now.getHours();
@@ -112,7 +89,7 @@ export default function AttendanceScreen() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState<string>("");
   const [locationStatus, setLocationStatus] = useState<{ valid: boolean; message: string; distance?: number } | null>(null);
-  const [selectedHostel, setSelectedHostel] = useState<string>("");
+  const [selectedHostel, setSelectedHostel] = useState<string>(user?.institutionName || "");
   const [showHostelPicker, setShowHostelPicker] = useState(false);
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -120,7 +97,17 @@ export default function AttendanceScreen() {
   const hostelCloseButtonRef = useRef<View>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  const hostelOptions = Object.keys(HOSTEL_LOCATIONS);
+  const hostelOptions = [user?.institutionName || "Campus"];
+  const { data: workspaceData } = useQuery({
+    queryKey: ["institution/workspace", user?.institutionId],
+    enabled: !!user?.institutionId,
+    queryFn: async () => {
+      const response = await apiRequest("GET", "/institutions/workspace");
+      if (!response.ok) throw new Error("Institution details could not be loaded.");
+      return response.json();
+    },
+  });
+  const campusGeofence = workspaceData?.institution?.geofence;
 
   // Manage focus when modal opens/closes to prevent aria-hidden warnings
   useEffect(() => {
@@ -589,8 +576,8 @@ export default function AttendanceScreen() {
 
     (async () => {
       if (!selectedHostel) {
-        console.log("📍 No hostel selected yet, skipping location check.");
-        setLocationStatus({ valid: false, message: "Please select a hostel" });
+        console.log("📍 Campus is not available yet, skipping location check.");
+        setLocationStatus({ valid: false, message: "Institution details are still loading." });
         return;
       }
 
@@ -609,29 +596,22 @@ export default function AttendanceScreen() {
     })();
 
     return () => { isActive = false; };
-  }, [selectedHostel]);
-
-  // Track if we've initialized the hostel from user profile
-  const hasInitializedHostel = useRef(false);
+  }, [selectedHostel, campusGeofence?.latitude, campusGeofence?.longitude, campusGeofence?.radiusMeters]);
 
   useEffect(() => {
-    if (user?.hostelBlock && !hasInitializedHostel.current) {
-      const normalizedBlock = user.hostelBlock.trim().replace(/\s+/g, ' ');
-      console.log(`📍 Initializing hostel from profile: "${user.hostelBlock}" -> "${normalizedBlock}"`);
-      if (HOSTEL_LOCATIONS[normalizedBlock]) {
-        setSelectedHostel(normalizedBlock);
-        hasInitializedHostel.current = true;
-      } else {
-        console.warn(`⚠️ Hostel block "${normalizedBlock}" from profile not found in configuration!`);
-      }
+    const institutionName = user?.institutionName || workspaceData?.institution?.name;
+    if (institutionName && selectedHostel !== institutionName) {
+      setSelectedHostel(institutionName);
     }
-  }, [user?.hostelBlock]);
+  }, [user?.institutionName, workspaceData?.institution?.name, selectedHostel]);
 
   const checkLocation = async () => {
     try {
-      if (!selectedHostel || !HOSTEL_LOCATIONS[selectedHostel]) {
-        console.warn(`⚠️ checkLocation failed: selectedHostel("${selectedHostel}") is invalid.`);
-        return { valid: false, message: "Please select a hostel" };
+      if (!campusGeofence) {
+        return {
+          valid: false,
+          message: "Your institution administrator needs to set the campus location first.",
+        };
       }
 
       let { status } = await Location.getForegroundPermissionsAsync();
@@ -659,44 +639,26 @@ export default function AttendanceScreen() {
         });
       }
 
-      const hostelBoundary = HOSTEL_LOCATIONS[selectedHostel];
-      let isInside = false;
-      let currentDistance: number | undefined;
-
-      if (hostelBoundary.radius && hostelBoundary.center) {
-        currentDistance = getDistance(
-          location.coords.latitude,
-          location.coords.longitude,
-          hostelBoundary.center.latitude,
-          hostelBoundary.center.longitude
-        );
-        isInside = currentDistance <= hostelBoundary.radius;
-      } else {
-        isInside = isPointInPolygon(
-          location.coords.latitude,
-          location.coords.longitude,
-          hostelBoundary.points
-        );
-      }
+      const currentDistance = getDistance(
+        location.coords.latitude,
+        location.coords.longitude,
+        campusGeofence.latitude,
+        campusGeofence.longitude
+      );
+      const isInside = currentDistance <= campusGeofence.radiusMeters;
 
       // Debug: Log actual coordinates
-      console.log(`📍 GPS: ${location.coords.latitude}, ${location.coords.longitude} | Hostel: ${selectedHostel} | Inside: ${isInside}`);
-      if (currentDistance !== undefined) {
-        console.log(`   Distance: ${currentDistance.toFixed(2)}m (Max: ${hostelBoundary.radius || 'N/A'}m)`);
-      }
+      console.log(`📍 GPS checked against ${user?.institutionName || "campus"} boundary. Inside: ${isInside}`);
+      console.log(`   Distance: ${currentDistance.toFixed(2)}m (Max: ${campusGeofence.radiusMeters}m)`);
 
       if (isInside) {
         return {
           valid: true,
-          message: currentDistance !== undefined
-            ? `Verified (${currentDistance.toFixed(0)}m from center)`
-            : "You are within hostel premises",
+          message: `Verified (${currentDistance.toFixed(0)}m from campus center)`,
           distance: currentDistance
         };
       } else {
-        const distanceInfo = currentDistance !== undefined
-          ? ` (${currentDistance.toFixed(0)}m away)`
-          : "";
+        const distanceInfo = ` (${currentDistance.toFixed(0)}m away)`;
         return {
           valid: false,
           message: `Outside boundary${distanceInfo}. GPS: ${location.coords.latitude.toFixed(5)}, ${location.coords.longitude.toFixed(5)}`,
@@ -846,7 +808,7 @@ export default function AttendanceScreen() {
                 </ThemedText>
               </View>
 
-              <ThemedText style={styles.hostelNameText}>{selectedHostel || user?.hostelBlock}</ThemedText>
+      <ThemedText style={styles.hostelNameText}>{selectedHostel || user?.institutionName}</ThemedText>
 
               <View style={styles.distanceBadge}>
                 <Feather name="navigation" size={12} color="rgba(255,255,255,0.7)" />
@@ -1031,8 +993,8 @@ export default function AttendanceScreen() {
                   <Feather name="map-pin" size={16} color={Colors.primary.main} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <ThemedText type="caption" secondary style={{ fontSize: 9, textTransform: 'uppercase' }}>Current Hostel</ThemedText>
-                  <ThemedText type="body" style={{ fontWeight: '700', fontSize: 14 }}>{selectedHostel || "Select Hostel"}</ThemedText>
+                  <ThemedText type="caption" secondary style={{ fontSize: 9, textTransform: 'uppercase' }}>Institution campus</ThemedText>
+                  <ThemedText type="body" style={{ fontWeight: '700', fontSize: 14 }}>{selectedHostel || user?.institutionName || "Campus"}</ThemedText>
                 </View>
                 <Feather name="chevron-down" size={18} color={theme.textSecondary} />
               </View>
@@ -1179,7 +1141,7 @@ export default function AttendanceScreen() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: theme.backgroundRoot }]}>
             <View style={styles.modalHeader}>
-              <ThemedText type="h3">Select Hostel</ThemedText>
+              <ThemedText type="h3">Institution campus</ThemedText>
               <Pressable
                 ref={hostelCloseButtonRef}
                 onPress={() => setShowHostelPicker(false)}

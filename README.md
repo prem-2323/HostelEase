@@ -15,7 +15,7 @@ Traditional pen-and-paper or basic digital systems lead to:
 
 ## 💡 Solution
 
-**HostelEase** is a full-stack, role-based hostel management mobile/web application that digitizes and automates the entire hostel workflow. It provides three distinct interfaces — one for **Students**, one for **Admins**, and one for **Gatekeepers** — all connected to a single backend.
+**HostelEase** is a multi-institution campus management app for schools, colleges, universities, and hostels. Each institution has its own student, administrator, and gatekeeper workspace, with institution-scoped accounts and records.
 
 ### How it solves each problem:
 
@@ -28,6 +28,7 @@ Traditional pen-and-paper or basic digital systems lead to:
 | Anonymous complaints | Students can submit complaints anonymously; admins see and resolve them |
 | Mess menu | Digital mess menu with **daily voting** so students can choose preferred dishes |
 | Role-based access | Three separate navigation stacks — each user sees only what their role needs |
+| Institution workspaces | Each school or college gets a join code and isolated accounts, attendance, rooms, notices, and requests |
 
 ## ✨ Features
 
@@ -61,6 +62,8 @@ Traditional pen-and-paper or basic digital systems lead to:
 
 ### 🔐 Cross-Cutting
 - **JWT-based authentication** with role-based navigation
+- **Institution onboarding** with a first administrator account, student join code, and staff invite code
+- **Tenant isolation** enforced on database queries, updates, and aggregation lookups
 - **Face recognition** using face-api.js (TensorFlow.js)
 - **GPS geofencing** for attendance validation
 - **PDF generation** for leave passes (pdfkit)
@@ -107,6 +110,7 @@ Traditional pen-and-paper or basic digital systems lead to:
 │   ├── templates/              # Landing page HTML
 │   └── public/                 # Static assets (menu images)
 ├── shared/                     # Shared Zod schemas & Drizzle ORM schema
+├── server/models/Institution.ts # Institution registry and workspace settings
 └── server/weights/             # Face recognition model binaries
 ```
 
@@ -134,6 +138,10 @@ npm install
 
 ### Running Locally
 
+Copy .env.example to .env and set MONGODB_URI and a long JWT_SECRET. Keep database credentials in .env; do not commit them.
+
+If the MongoDB database already contains HostelEase data, run npm run db:migrate:institutions once before starting the backend. The migration assigns existing unscoped records to the LEGACY-HOSTEASE institution and preserves them.
+
 ```bash
 # Start both frontend and backend
 npm run all:dev
@@ -143,19 +151,19 @@ npm run dev          # Frontend (Expo) on http://localhost:8081
 npm run server:dev   # Backend on http://localhost:5001
 ```
 
-### Seeding Test Users
+### Demo workspace
 
-```bash
-npx tsx server/scripts/seed-test-users.ts
-```
+Run `npm run db:seed:demo` to create or refresh an isolated `CAMPUSDEMO` institution with sample students, attendance, leave requests, complaints, menus, polls, and gate records. It does not write to other institutions and is disabled when `NODE_ENV=production`.
 
-Test credentials after seeding:
+On the login screen, choose Student, Admin, or Gatekeeper and press **Try demo as …** for one-tap sign-in to that role's demo account. Demo changes stay inside the sample institution. Do not use this demo workspace for live records.
 
-| Role | Register ID | Password |
-|------|-------------|----------|
-| Student | `STU001` | `password123` |
-| Admin | `ADM001` | `password123` |
-| Gatekeeper | `GTK001` | `password123` |
+### Institution onboarding
+
+Choose **Register your institution** on the sign-in screen to create a school, college, university, or hostel and its first administrator account. Setup generates an institution code for students and a separate staff invite code for gatekeepers.
+
+Administrators can view both codes on their dashboard. Share the institution code with students; share the staff invite code only with gatekeepers. Login requires an institution code, account ID, password, and the role assigned to the account.
+
+Before students use GPS attendance or gate-entry location checks, the administrator should open the dashboard while at the campus and set its location boundary. The boundary is stored per institution and can be updated when needed.
 
 ### Scripts
 

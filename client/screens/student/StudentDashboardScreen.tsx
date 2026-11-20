@@ -22,6 +22,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FloatingBackground } from "@/components/FloatingBackground";
+import { InstitutionWorkspaceCard } from "@/components/InstitutionWorkspaceCard";
 import { LoadingOverlay } from "@/components/LoadingOverlay";
 
 import { ThemedText } from "@/components/ThemedText";
@@ -332,6 +333,8 @@ export default function StudentDashboardScreen() {
           </View>
         </Animated.View>
 
+        <InstitutionWorkspaceCard />
+
         {/* Unified Status Hub */}
         <Animated.View entering={FadeInDown.delay(110)} style={[styles.statusHub, { backgroundColor: theme.backgroundSecondary }]}>
           <View style={styles.hubLeft}>
@@ -348,7 +351,7 @@ export default function StudentDashboardScreen() {
                 SYSTEM ONLINE
               </ThemedText>
             </View>
-            <ThemedText type="caption" secondary>Hostel Terminal v2.4.0</ThemedText>
+            <ThemedText type="caption" secondary>Student Campus Dashboard</ThemedText>
           </View>
         </Animated.View>
 

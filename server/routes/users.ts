@@ -22,11 +22,14 @@ router.get('/', authMiddleware, async (req: any, res) => {
       return res.status(403).json({ error: 'Admin only' });
     }
 
-    const hostelBlock = (req.query.hostelBlock as string) || req.user.hostelBlock;
+    const hostelBlock = typeof req.query.hostelBlock === 'string'
+      ? req.query.hostelBlock.trim()
+      : "";
+    const filter = hostelBlock
+      ? { hostelBlock: { $regex: new RegExp(`^${escapeRegex(hostelBlock)}$`, 'i') } }
+      : {};
 
-    const users = await User.find({
-      hostelBlock: { $regex: new RegExp(`^${hostelBlock.trim()}$`, 'i') }
-    }).select('-password');
+    const users = await User.find(filter).select('-password');
     res.json(users);
   } catch (error) {
     console.error("Error fetching all users:", error);
@@ -67,9 +70,9 @@ router.get('/:id', authMiddleware, async (req: any, res) => {
 
     // Authz check
     const isSelf = req.user.id === user.id;
-    const isAdminOfBlock = req.user.role?.toLowerCase() === 'admin' && req.user.hostelBlock === user.hostelBlock;
+    const isInstitutionAdmin = req.user.role?.toLowerCase() === 'admin';
 
-    if (!isSelf && !isAdminOfBlock) {
+    if (!isSelf && !isInstitutionAdmin) {
       return res.status(403).json({ error: 'Unauthorized' });
     }
 
@@ -89,11 +92,11 @@ router.put('/:id', authMiddleware, async (req: any, res) => {
 
     // Authz check
     const isSelf = req.user.id.toString() === userToUpdate._id.toString();
-    const isAdminOfBlock = req.user.role?.toLowerCase() === 'admin' && req.user.hostelBlock === userToUpdate.hostelBlock;
+    const isInstitutionAdmin = req.user.role?.toLowerCase() === 'admin';
 
-    console.log(`Update Attempt for ${userToUpdate.name}: isSelf=${isSelf}, isAdmin=${isAdminOfBlock}`);
+    console.log(`Update Attempt for ${userToUpdate.name}: isSelf=${isSelf}, isAdmin=${isInstitutionAdmin}`);
 
-    if (!isSelf && !isAdminOfBlock) {
+    if (!isSelf && !isInstitutionAdmin) {
       console.log(`Unauthorized update by ${req.user.id} on ${userToUpdate._id}`);
       return res.status(403).json({ error: 'Unauthorized' });
     }
@@ -103,9 +106,7 @@ router.put('/:id', authMiddleware, async (req: any, res) => {
     if (phone !== undefined) updateFields.phone = phone;
     if (roomNumber !== undefined) updateFields.roomNumber = roomNumber;
 
-    // Admins cannot change the hostelBlock of a student to another block.
-    // They can only manage rooms within the student's (and their own) block.
-    if (hostelBlock !== undefined && (req.user.role?.toLowerCase() !== 'admin' || hostelBlock === userToUpdate.hostelBlock)) {
+    if (hostelBlock !== undefined && req.user.role?.toLowerCase() === 'admin') {
       updateFields.hostelBlock = hostelBlock;
     }
     if (profileImage !== undefined) {
@@ -157,10 +158,6 @@ router.delete('/:id', authMiddleware, async (req: any, res) => {
 
     const userToDelete = await User.findById(req.params.id);
     if (!userToDelete) return res.status(404).json({ error: 'User not found' });
-
-    if (userToDelete.hostelBlock !== req.user.hostelBlock) {
-      return res.status(403).json({ error: 'Unauthorized to delete user from another block' });
-    }
 
     await User.findByIdAndDelete(req.params.id);
     res.json({ message: 'User deleted successfully' });
